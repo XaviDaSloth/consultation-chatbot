@@ -2,7 +2,8 @@ export interface CitationEvidence {
   extracted_specific_citation: string;
   chunk_id: string;
   page_no: number;
-  doc_name?: string; 
+  doc_name?: string;
+  document_id?: string;
 }
 export interface AIResponse {
   direct_answer: string;
@@ -21,6 +22,7 @@ export interface Message {
 export interface Session {
   id: string;
   created_at: string;
+  title?: string | null;
   preview?: string;
 }
 

@@ -1,9 +1,9 @@
-fastapi
-langchain-text-splitters
-openai
-pypdf
-python-dotenv
-python-multipart
+fastapi==0.168.1
+langchain-text-splitters==1.2.0
+openai==3.69.1
+pypdf==7.4.0
+python-dotenv==1.2.4
+python-multipart==0.0.34
 supabase==2.31.0
-tiktoken
-uvicorn
+tiktoken==0.14.0
+uvicorn==0.57.0

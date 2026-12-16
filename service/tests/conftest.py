@@ -130,6 +130,11 @@ class _Bucket:
         for p in paths:
             self.db.files.pop(p, None)
 
+    def create_signed_url(self, path, expires_in):
+        if path not in self.db.files:
+            raise KeyError(path)
+        return {"signedURL": f"https://signed.example/{path}?exp={expires_in}"}
+
 
 class FakeSupabase:
     def __init__(self):

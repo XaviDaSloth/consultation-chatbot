@@ -1,10 +1,31 @@
+"use client";
+
+import { useState } from "react";
+import { apiFetch } from "@/lib/api";
 import { CitationEvidence } from "@/types";
+
+/** Opens the cited PDF page in a new tab via a short-lived signed URL. */
+async function openSource(item: CitationEvidence): Promise<boolean> {
+  // Open the tab synchronously so the browser doesn't treat it as a popup.
+  const tab = window.open("", "_blank");
+  try {
+    const res = await apiFetch(`/documents/${encodeURIComponent(item.document_id!)}/url`);
+    if (!res.ok) throw new Error("failed");
+    const { url } = (await res.json()) as { url: string };
+    if (tab) tab.location.href = `${url}#page=${item.page_no}`;
+    return true;
+  } catch {
+    tab?.close();
+    return false;
+  }
+}
 
 export default function CitationCard({
   evidence,
 }: {
   evidence: CitationEvidence[];
 }) {
+  const [failed, setFailed] = useState(false);
   if (!evidence.length) return null;
 
   return (
@@ -28,11 +49,24 @@ export default function CitationCard({
                   {item.doc_name}
                 </span>
               )}
-              <span>Page {item.page_no}</span>
+              {item.document_id ? (
+                <button
+                  type="button"
+                  onClick={async () => setFailed(!(await openSource(item)))}
+                  className="text-teal-300 underline hover:text-teal-200 focus-visible:outline-2 focus-visible:outline-teal-400"
+                >
+                  Open page {item.page_no}
+                </button>
+              ) : (
+                <span>Page {item.page_no}</span>
+              )}
             </div>
           </li>
         ))}
       </ol>
+      {failed && (
+        <p className="mt-2 text-xs text-red-300">Couldn&apos;t open that file. Please try again.</p>
+      )}
     </details>
   );
 }

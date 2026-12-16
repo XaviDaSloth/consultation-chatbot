@@ -6,6 +6,7 @@ import FileChip from "./components/FileChip";
 import FileUploader from "./components/FileUploader";
 import Sidebar from "./components/Sidebar";
 import { apiFetch, errorMessage } from "@/lib/api";
+import { createSSEParser } from "@/lib/sse";
 import { Message, UploadedFile } from "@/types";
 
 const STARTERS = [
@@ -247,33 +248,22 @@ export default function Home() {
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
-
-      const flush = (block: string) => {
-        const data = block
-          .split("\n")
-          .filter((l) => l.startsWith("data:"))
-          .map((l) => l.slice(5).trimStart())
-          .join("\n");
-        if (!data) return;
+      const parser = createSSEParser((data) => {
         try {
           handleEvent(JSON.parse(data) as StreamEvent);
         } catch {
           // Ignore a malformed event rather than killing the whole stream.
         }
-      };
+      });
 
       while (true) {
         const { done, value } = await reader.read();
         if (epoch !== epochRef.current) return;
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        blocks.forEach(flush);
+        parser.push(decoder.decode(value, { stream: true }));
       }
-      buffer += decoder.decode();
-      if (buffer.trim()) flush(buffer);
+      parser.push(decoder.decode());
+      parser.end();
     } catch (err) {
       if (epoch !== epochRef.current) return;
       const aborted = err instanceof DOMException && err.name === "AbortError";

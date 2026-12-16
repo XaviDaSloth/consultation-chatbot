@@ -214,6 +214,7 @@ def verify_citations(citations: List[LLMCitation], chunks_by_id: dict) -> List[C
                 chunk_id=citation.chunk_id,
                 page_no=int(chunk.get("page_no") or 0),
                 doc_name=chunk.get("doc_name"),
+                document_id=chunk.get("document_id"),
             )
         )
     return verified

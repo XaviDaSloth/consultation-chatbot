@@ -27,6 +27,7 @@ export default function Sidebar({
   const [sessions, setSessions] = useState<Session[]>([]);
 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [actionError, setActionError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -41,6 +42,37 @@ export default function Sidebar({
     } catch {
       if (offset === 0) setStatus("error");
     }
+  }
+
+  async function renameSession(session: Session) {
+    const current = session.title || session.preview || "";
+    const title = window.prompt("Rename chat", current)?.trim();
+    if (!title || title === current) return;
+    setActionError(null);
+    const res = await apiFetch(`/sessions/${session.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    if (res.ok) {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === session.id ? { ...s, title, preview: title } : s)),
+      );
+    } else {
+      setActionError("Couldn't rename that chat.");
+    }
+  }
+
+  async function deleteSession(session: Session) {
+    if (!window.confirm("Delete this chat and its uploaded files? This can't be undone.")) return;
+    setActionError(null);
+    const res = await apiFetch(`/sessions/${session.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      setActionError("Couldn't delete that chat.");
+      return;
+    }
+    setSessions((prev) => prev.filter((s) => s.id !== session.id));
+    if (session.id === activeSessionId) onNewChat();
   }
 
   useEffect(() => {
@@ -96,26 +128,59 @@ export default function Sidebar({
           const isActive = activeSessionId === session.id;
 
           return (
-            <button
+            <div
               key={session.id}
-              type="button"
-              onClick={() => {
-                onSelectSession(session.id);
-                onClose?.();
-              }}
-              className={`w-full rounded-md px-3 py-2 text-left transition-colors ${
+              className={`group flex items-center rounded-md transition-colors ${
                 isActive
                   ? "bg-gray-800 text-gray-100"
                   : "text-gray-400 hover:bg-gray-900 hover:text-gray-200"
               }`}
             >
-              <p className="truncate text-sm">{session.preview || "New chat"}</p>
-              <p className="mt-1 text-xs text-gray-400">
-                {new Date(session.created_at).toLocaleDateString()}
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectSession(session.id);
+                  onClose?.();
+                }}
+                className="min-w-0 flex-1 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-teal-400"
+              >
+                <p className="truncate text-sm">{session.preview || "New chat"}</p>
+                <p className="mt-1 text-xs text-gray-400">
+                  {new Date(session.created_at).toLocaleDateString()}
+                </p>
+              </button>
+              <div className="flex shrink-0 pr-1 opacity-100 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+                <button
+                  type="button"
+                  onClick={() => renameSession(session)}
+                  aria-label="Rename chat"
+                  title="Rename"
+                  className="rounded p-1.5 text-gray-400 hover:bg-gray-700 hover:text-gray-100 focus-visible:outline-2 focus-visible:outline-teal-400"
+                >
+                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 2.5l2.5 2.5L5.5 13H3v-2.5z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteSession(session)}
+                  aria-label="Delete chat"
+                  title="Delete"
+                  className="rounded p-1.5 text-gray-400 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-teal-400"
+                >
+                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5" />
+                  </svg>
+                </button>
+              </div>
+            </div>
           );
         })}
+        {actionError && (
+          <p className="px-3 py-2 text-xs text-red-300" role="alert">
+            {actionError}
+          </p>
+        )}
         {hasMore && (
           <button
             type="button"

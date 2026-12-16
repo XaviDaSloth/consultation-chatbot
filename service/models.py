@@ -8,6 +8,7 @@ class CitationEvidence(BaseModel):
     chunk_id: str
     page_no: int
     doc_name: Optional[str] = None
+    document_id: Optional[str] = None
 
 
 class AIResponse(BaseModel):

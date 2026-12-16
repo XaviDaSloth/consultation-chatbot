@@ -341,3 +341,46 @@ def test_cors_only_allows_listed_origins(client):
     for evil in ("https://evil.vercel.app", "http://192.168.1.50:3000", "https://example.com"):
         assert "access-control-allow-origin" not in preflight(evil).headers
     assert "access-control-allow-credentials" not in preflight("http://localhost:3000").headers
+
+
+# ── ops / session management ───────────────────────────────────────────────
+
+
+def test_health_and_request_id(client):
+    res = client.get("/health")
+    assert res.status_code == 200 and res.json() == {"status": "ok"}
+    assert res.headers["x-request-id"]
+
+
+def test_rename_session_owner_only(client, alice, bob, make_session):
+    sid = make_session("token-alice", with_file=False)["session_id"]
+    assert client.patch(f"/sessions/{sid}", json={"title": "  Q3 notes "}, headers=bob).status_code == 404
+    res = client.patch(f"/sessions/{sid}", json={"title": "  Q3 notes "}, headers=alice)
+    assert res.json()["title"] == "Q3 notes"
+    listed = client.get("/sessions", headers=alice).json()
+    assert listed[0]["preview"] == "Q3 notes"
+    assert client.patch(f"/sessions/{sid}", json={"title": "   "}, headers=alice).status_code == 422
+
+
+def test_delete_session_owner_only_and_removes_files(client, alice, bob, db, make_session):
+    made = make_session("token-alice")
+    sid = made["session_id"]
+    path = db.table("documents").select("file_path").eq("id", made["file_id"]).execute().data[0]["file_path"]
+    db.files[path] = (b"%PDF-", None)
+
+    assert client.delete(f"/sessions/{sid}", headers=bob).status_code == 404
+    assert path in db.files
+
+    assert client.delete(f"/sessions/{sid}", headers=alice).status_code == 200
+    assert path not in db.files
+    assert client.get("/sessions", headers=alice).json() == []
+
+
+def test_document_signed_url_owner_only(client, alice, bob, db, make_session):
+    made = make_session("token-alice")
+    path = db.table("documents").select("file_path").eq("id", made["file_id"]).execute().data[0]["file_path"]
+    db.files[path] = (b"%PDF-", None)
+
+    assert client.get(f"/documents/{made['file_id']}/url", headers=bob).status_code == 404
+    res = client.get(f"/documents/{made['file_id']}/url", headers=alice)
+    assert res.status_code == 200 and "signed.example" in res.json()["url"]

@@ -22,7 +22,7 @@ A full-stack AI-powered chatbot that lets you upload PDF documents and have inte
 
 | Layer    | Technology                                        |
 | -------- | ------------------------------------------------- |
-| Frontend | Next.js 14 (App Router), TypeScript, Tailwind CSS |
+| Frontend | Next.js 16 (App Router), TypeScript, Tailwind CSS |
 | Backend  | FastAPI, Python                                   |
 | Database | Supabase (PostgreSQL)                             |
 | Storage  | Supabase Storage                                  |
@@ -36,25 +36,21 @@ A full-stack AI-powered chatbot that lets you upload PDF documents and have inte
 ```
 consultation-chatbot/
 ├── frontend/chatbot/               # Next.js app
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── page.tsx            # Main chat page
-│   │   │   ├── layout.tsx          # Root layout
-│   │   │   └── components/
-│   │   │       ├── Sidebar.tsx     # Session list
-│   │   │       ├── FileUploader.tsx # Drag & drop uploader
-│   │   │       ├── FileChip.tsx    # Uploaded file tag
-│   │   │       ├── ChatWindow.tsx  # Message display
-│   │   │       └── CitationCard.tsx # Source citations
-│   │   └── types/
-│   │       └── index.ts            # Shared TypeScript types
-│   ├── .env.local                  # Frontend environment variables
-│   └── next.config.ts
-│
-└── service/                        # FastAPI backend
-    ├── main.py                     # All endpoints and logic
-    ├── .env                        # Backend environment variables
-    └── requirements.txt
+│   ├── app/
+│   │   ├── page.tsx                # Main chat page
+│   │   ├── layout.tsx              # Root layout
+│   │   └── components/             # Sidebar, FileUploader, FileChip, ChatWindow, CitationCard
+│   ├── lib/                        # api.ts (authenticated fetch), supabase.ts (anonymous auth), sse.ts (stream parser)
+│   ├── types/index.ts              # Shared TypeScript types
+│   └── .env.example
+├── service/                        # FastAPI backend
+│   ├── main.py                     # Routes, auth, rate limiting
+│   ├── agent.py, ingestion.py, retrieval.py, history.py, security.py, config.py
+│   ├── tests/                      # pytest suite (fake Supabase/OpenAI, no network)
+│   ├── Dockerfile
+│   └── .env.example
+├── supabase/migrations/            # Run in filename order
+└── .github/workflows/ci.yml        # Tests, type-check, lint, build on every PR
 ```
 
 ---
@@ -210,8 +206,25 @@ supabase db push
 
 ## 🔌 API Endpoints
 
-| Method | Endpoint                  | Description                |
-| ------ | ------------------------- | -------------------------- |
+All routes except `/health` require `Authorization: Bearer <Supabase access token>`.
+
+| Method   | Endpoint                  | Description                                   |
+| -------- | ------------------------- | --------------------------------------------- |
+| `GET`    | `/health`                 | Liveness check                                |
+| `POST`   | `/conversation/init`      | Create a new session                          |
+| `POST`   | `/uploadfile?session_id=` | Upload a PDF                                  |
+| `POST`   | `/process_file?file_id=`  | Start indexing (runs in the background)       |
+| `GET`    | `/documents/{id}`         | Indexing status of a file                     |
+| `GET`    | `/documents/{id}/url`     | Short-lived signed URL to open the PDF        |
+| `POST`   | `/conversation/stream`    | Stream an answer (SSE)                        |
+| `POST`   | `/conversation`           | Same, non-streaming                           |
+| `GET`    | `/sessions?limit=&offset=`| List your sessions (with preview)             |
+| `PATCH`  | `/sessions/{id}`          | Rename a session                              |
+| `DELETE` | `/sessions/{id}`          | Delete a session and its files                |
+| `GET`    | `/sessions/{id}/messages` | Messages for a session                        |
+| `GET`    | `/sessions/{id}/files`    | Files for a session                           |
+
+------ | ------------------------- | -------------------------- |
 | `POST` | `/conversation/init`      | Create a new session       |
 | `POST` | `/uploadfile?session_id=` | Upload a PDF file          |
 | `POST` | `/process_file?file_id=`  | Chunk and embed a file     |
@@ -219,6 +232,19 @@ supabase db push
 | `GET`  | `/sessions`               | List all sessions          |
 | `GET`  | `/sessions/{id}/messages` | Get messages for a session |
 | `GET`  | `/sessions/{id}/files`    | Get files for a session    |
+
+---
+
+## 🚢 Deploying the backend
+
+`service/Dockerfile` runs `uvicorn` on `$PORT`. On Render: create a Web Service from the repo with root directory `service`, runtime Docker, health check path `/health`, and set the backend env vars below (including `FRONTEND_ORIGIN` and `TRUST_PROXY_HEADERS=true`). Rate limits are in memory, so run a single instance (or move them to Redis before scaling out).
+
+## 🧪 Tests
+
+```bash
+cd service && pip install -r requirements.txt -r requirements-dev.txt && python -m pytest
+cd frontend/chatbot && npm test && npx tsc --noEmit && npm run lint
+```
 
 ---
 

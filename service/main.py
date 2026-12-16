@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 import uuid
 
 from dotenv import load_dotenv
@@ -51,12 +52,34 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
 
 logger = logging.getLogger(__name__)
+
+
+@app.middleware("http")
+async def request_log(request: Request, call_next):
+    """Tag each request with an id (also returned as X-Request-ID) and log it."""
+    request_id = uuid.uuid4().hex[:12]
+    started = time.monotonic()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("request_id=%s %s %s crashed", request_id, request.method, request.url.path)
+        raise
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "request_id=%s %s %s -> %s %dms",
+        request_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        (time.monotonic() - started) * 1000,
+    )
+    return response
 logging.basicConfig(level=logging.INFO)
 
 url: str = os.environ.get("SUPABASE_URL")
@@ -452,9 +475,10 @@ def sse(event: dict) -> str:
 # ─────────────────────────────────────────────
 
 
+@app.get("/health")
 @app.get("/")
-async def root():
-    return {"message": "Hello World"}
+def health():
+    return {"status": "ok"}
 
 
 def _store_upload(user_id: str, session_id: str, filename: Optional[str], contents: bytes):
@@ -566,7 +590,58 @@ def get_sessions(
     previews: dict[str, str] = {}
     for m in first_user_msgs:
         previews.setdefault(m["session_id"], (m.get("content") or "")[:60])
-    return [{**r, "preview": previews.get(r["id"], "")} for r in rows]
+    return [{**r, "preview": r.get("title") or previews.get(r["id"], "")} for r in rows]
+
+
+class SessionUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+@app.patch("/sessions/{session_id}")
+def rename_session(
+    session_id: str,
+    body: SessionUpdate,
+    user_id: str = Depends(get_current_user),
+):
+    require_owned_session(session_id, user_id)
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Title cannot be empty.")
+    supabase.table("session").update({"title": title}).eq("id", session_id).execute()
+    return {"id": session_id, "title": title}
+
+
+@app.delete("/sessions/{session_id}")
+def delete_session(session_id: str, user_id: str = Depends(get_current_user)):
+    require_owned_session(session_id, user_id)
+    folders = supabase.table("folder").select("id").eq("session_id", session_id).execute().data
+    if folders:
+        docs = (
+            supabase.table("documents")
+            .select("file_path")
+            .in_("folder_id", [f["id"] for f in folders])
+            .execute()
+            .data
+        )
+        for doc in docs:
+            if doc.get("file_path"):
+                remove_from_bucket(doc["file_path"])
+    # folder, documents, chunks and messages go with the session (ON DELETE CASCADE).
+    supabase.table("session").delete().eq("id", session_id).execute()
+    return {"status": "deleted"}
+
+
+@app.get("/documents/{file_id}/url")
+def get_document_url(file_id: str, user_id: str = Depends(get_current_user)):
+    doc = require_owned_document(file_id, user_id)
+    if not doc.get("file_path"):
+        raise HTTPException(status_code=404, detail="File not found.")
+    try:
+        signed = supabase.storage.from_(BUCKET).create_signed_url(doc["file_path"], 300)
+    except Exception:
+        logger.warning("Could not sign URL for %s", file_id, exc_info=True)
+        raise HTTPException(status_code=502, detail="Could not open the file right now.")
+    return {"url": signed.get("signedURL") or signed.get("signedUrl")}
 
 
 @app.get("/sessions/{session_id}/messages")
