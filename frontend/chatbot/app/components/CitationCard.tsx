@@ -1,31 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { apiFetch } from "@/lib/api";
+import PdfViewer from "./PdfViewer";
 import { CitationEvidence } from "@/types";
-
-/** Opens the cited PDF page in a new tab via a short-lived signed URL. */
-async function openSource(item: CitationEvidence): Promise<boolean> {
-  // Open the tab synchronously so the browser doesn't treat it as a popup.
-  const tab = window.open("", "_blank");
-  try {
-    const res = await apiFetch(`/documents/${encodeURIComponent(item.document_id!)}/url`);
-    if (!res.ok) throw new Error("failed");
-    const { url } = (await res.json()) as { url: string };
-    if (tab) tab.location.href = `${url}#page=${item.page_no}`;
-    return true;
-  } catch {
-    tab?.close();
-    return false;
-  }
-}
 
 export default function CitationCard({
   evidence,
 }: {
   evidence: CitationEvidence[];
 }) {
-  const [failed, setFailed] = useState(false);
+  const [viewing, setViewing] = useState<CitationEvidence | null>(null);
   if (!evidence.length) return null;
 
   return (
@@ -50,10 +34,10 @@ export default function CitationCard({
               {item.document_id ? (
                 <button
                   type="button"
-                  onClick={async () => setFailed(!(await openSource(item)))}
+                  onClick={() => setViewing(item)}
                   className="font-medium text-brand underline underline-offset-2 hover:text-brand-hover"
                 >
-                  Open page {item.page_no}
+                  View page {item.page_no}
                 </button>
               ) : (
                 <span>page {item.page_no}</span>
@@ -62,10 +46,14 @@ export default function CitationCard({
           </li>
         ))}
       </ol>
-      {failed && (
-        <p className="mt-2 text-xs text-danger" role="alert">
-          Couldn&apos;t open that file. Try again.
-        </p>
+      {viewing && viewing.document_id && (
+        <PdfViewer
+          documentId={viewing.document_id}
+          docName={viewing.doc_name}
+          page={viewing.page_no}
+          quote={viewing.extracted_specific_citation}
+          onClose={() => setViewing(null)}
+        />
       )}
     </details>
   );
