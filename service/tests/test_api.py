@@ -258,7 +258,7 @@ def test_upload_stores_safely_named_pdf(client, alice, db, make_session):
     (path,) = db.files.keys()
     assert path.startswith(f"{USERS['token-alice']}/{s['session_id']}/")
     assert ".." not in path and " " not in path and path.endswith("pass_wd.pdf")
-    assert db.files[path][1]["content_type"] == "application/pdf"
+    assert db.files[path][1]["content-type"] == "application/pdf"
     assert db.tables["documents"][0]["doc_name"] == "pass wd.pdf"
 
 

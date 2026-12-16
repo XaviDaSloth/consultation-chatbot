@@ -147,7 +147,7 @@ class UserQuery(BaseModel):
 
 def store_to_bucket(path, file, content_type):
     return supabase.storage.from_(BUCKET).upload(
-        path=path, file=file, file_options={"content_type": content_type}
+        path=path, file=file, file_options={"content-type": content_type}
     )
 
 

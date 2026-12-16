@@ -193,3 +193,34 @@ def test_bad_model_output_never_shows_raw_json(ai, pieces, expected):
 def test_model_refusal_gets_a_polite_fallback(ai):
     ai.script = [ai_message("ok"), stream_of([], refusal="I can't help with that")]
     assert run(ai)[-1]["response"].direct_answer == agent.FALLBACK_ANSWER
+
+
+# ── citation matching ──────────────────────────────────────────────────────
+
+CHUNK = 'The total project fee is $48,000, payable in three installments: 40% on signing, 30% at design approval, and 30% on delivery.'
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "The total project fee is $48,000",
+        "THE TOTAL   PROJECT FEE is $48,000,",  # case / spacing
+        "payable in three installments - 40% on signing",  # punctuation differs
+        "The total project fee is $48,000... 30% on delivery",  # ellipsis
+    ],
+)
+def test_quote_in_chunk_accepts_faithful_quotes(quote):
+    assert agent.quote_in_chunk(quote, CHUNK)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "The total project fee is $50,000",  # wrong number
+        "The fee is paid in two installments",  # paraphrase
+        "The total project fee is $48,000... 90 days warranty",  # piece not present
+        "",
+    ],
+)
+def test_quote_in_chunk_rejects_invented_quotes(quote):
+    assert not agent.quote_in_chunk(quote, CHUNK)
