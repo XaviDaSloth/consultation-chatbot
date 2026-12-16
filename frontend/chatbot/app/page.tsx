@@ -5,7 +5,7 @@ import ChatWindow from "./components/ChatWindow";
 import FileChip from "./components/FileChip";
 import FileUploader from "./components/FileUploader";
 import Sidebar from "./components/Sidebar";
-import { getApiUrl } from "@/lib/api";
+import { apiFetch, errorMessage } from "@/lib/api";
 import { Message, UploadedFile } from "@/types";
 
 type SessionFile = { id: string; doc_name: string };
@@ -48,9 +48,14 @@ export default function Home() {
     setSessionLoading(true);
 
     const [messagesRes, filesRes] = await Promise.all([
-      fetch(getApiUrl(`/sessions/${id}/messages`)),
-      fetch(getApiUrl(`/sessions/${id}/files`)),
+      apiFetch(`/sessions/${id}/messages`),
+      apiFetch(`/sessions/${id}/files`),
     ]);
+
+    if (!messagesRes.ok || !filesRes.ok) {
+      setSessionLoading(false);
+      return;
+    }
 
     const messagesData = (await messagesRes.json()) as SessionMessage[];
     const filesData = (await filesRes.json()) as SessionFile[];
@@ -78,9 +83,12 @@ export default function Home() {
   }
 
   async function createSession() {
-    const res = await fetch(getApiUrl("/conversation/init"), {
+    const res = await apiFetch("/conversation/init", {
       method: "POST",
     });
+    if (!res.ok) {
+      throw new Error(await errorMessage(res, "Could not start a new chat."));
+    }
     const data = await res.json();
     return data.session_id as string;
   }
@@ -122,7 +130,7 @@ export default function Home() {
     setInput("");
     setLoading(true);
 
-    const res = await fetch(getApiUrl("/conversation/stream"), {
+    const res = await apiFetch("/conversation/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -131,6 +139,19 @@ export default function Home() {
         session_id: sessionId,
       }),
     });
+
+    if (!res.ok) {
+      const message = await errorMessage(
+        res,
+        "Something went wrong. Please try again.",
+      );
+      setMessages((prev) => [
+        ...prev.slice(0, -1),
+        { role: "ai", content: message },
+      ]);
+      setLoading(false);
+      return;
+    }
 
     const reader = res.body?.getReader();
     if (!reader) {

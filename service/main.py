@@ -1,6 +1,6 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request
 from typing import Annotated, List, Optional
-from fastapi import FastAPI, File, UploadFile
+from fastapi import UploadFile
 from io import BytesIO
 from pypdf import PdfReader
 import re
@@ -10,37 +10,52 @@ from supabase import create_client, Client
 import os
 from dotenv import load_dotenv
 from openai import OpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import pydantic
 import json
+import hashlib
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 import asyncio
 import uuid
 import tiktoken
 
+from security import (
+    RateLimiter,
+    TTLCache,
+    UploadRejected,
+    display_name,
+    safe_storage_filename,
+    validate_pdf,
+)
+
 load_dotenv()
 app = FastAPI()
 
-frontend_origin = os.environ.get("FRONTEND_ORIGIN")
-allowed_origins = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://192.168.254.104:3000",
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+# CORS: exact origins only. FRONTEND_ORIGIN may hold several, comma-separated
+# (e.g. your production domain and a specific preview URL). Auth is a bearer
+# token, not cookies, so credentials are not allowed cross-origin.
+allowed_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+allowed_origins += [
+    o.strip().rstrip("/")
+    for o in os.environ.get("FRONTEND_ORIGIN", "").split(",")
+    if o.strip()
 ]
-if frontend_origin:
-    allowed_origins.append(frontend_origin.rstrip("/"))
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_origin_regex=(
-        r"^(https://.*\.vercel\.app|"
-        r"http://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+):3000)$"
-    ),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -50,8 +65,19 @@ logging.basicConfig(level=logging.INFO)
 url: str = os.environ.get("SUPABASE_URL")
 key: str = os.environ.get("SUPABASE_SERVICE_KEY")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
-if url:
-    print(url)
+_missing_env = [
+    name
+    for name, value in {
+        "SUPABASE_URL": url,
+        "SUPABASE_SERVICE_KEY": key,
+        "OPENAI_API_KEY": OPENAI_API_KEY,
+    }.items()
+    if not value
+]
+if _missing_env:
+    raise RuntimeError(
+        f"Missing required environment variables: {', '.join(_missing_env)}"
+    )
 supabase: Client = create_client(url, key)
 client = OpenAI(api_key=OPENAI_API_KEY)
 
@@ -61,20 +87,36 @@ tokenizer = tiktoken.get_encoding("cl100k_base")
 TOKEN_LIMIT = 2000
 TOKEN_SUMMARIZE_THRESHOLD = 1950
 
+# Abuse limits (override via env)
+MAX_UPLOAD_BYTES = _env_int("MAX_UPLOAD_MB", 10) * 1024 * 1024
+MAX_PDF_PAGES = _env_int("MAX_PDF_PAGES", 100)
+MAX_QUERY_CHARS = 2000
+MAX_FILES_PER_QUERY = 10
+TRUST_PROXY_HEADERS = os.environ.get("TRUST_PROXY_HEADERS", "").lower() == "true"
+
+# action -> (max requests, window seconds), per user. Each client IP gets
+# IP_LIMIT_MULTIPLIER times the budget, because anonymous accounts are cheap
+# to create and a per-user limit alone could be dodged.
+RATE_LIMITS = {
+    "init": (30, 3600),
+    "upload": (20, 3600),
+    "process": (20, 3600),
+    "chat": (30, 600),
+    "chat_day": (200, 86400),
+}
+IP_LIMIT_MULTIPLIER = 3
+rate_limiter = RateLimiter()
+_auth_cache = TTLCache(ttl_seconds=60)
+
 
 # ─────────────────────────────────────────────
 # Pydantic models
 # ─────────────────────────────────────────────
 
 
-class GetFile(BaseModel):
-    file: UploadFile = (File(...),)
-    folder_id: Optional[str] = None
-
-
 class UserQuery(BaseModel):
-    file_ids: List[str]
-    user_query: str
+    file_ids: List[str] = Field(max_length=MAX_FILES_PER_QUERY)
+    user_query: str = Field(min_length=1, max_length=MAX_QUERY_CHARS)
     session_id: Optional[str] = None
 
 
@@ -589,22 +631,157 @@ def ask_ai(
 
 
 # ─────────────────────────────────────────────
+# Auth, rate limiting, ownership
+# ─────────────────────────────────────────────
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None)) -> str:
+    """Verify the Supabase Auth bearer token and return the user's id."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail="Missing authorization token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = authorization[7:].strip()
+    cache_key = hashlib.sha256(token.encode()).hexdigest()
+
+    cached = _auth_cache.get(cache_key)
+    if cached:
+        return cached
+
+    try:
+        result = supabase.auth.get_user(token)
+        user = result.user if result else None
+    except Exception:
+        user = None
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    _auth_cache.set(cache_key, user.id)
+    return user.id
+
+
+def client_ip(request: Request) -> str:
+    if TRUST_PROXY_HEADERS:
+        # Only trust this behind a proxy that sets the header; the last entry
+        # is the one that proxy added.
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def enforce_rate_limit(request: Request, user_id: str, action: str) -> None:
+    limit, window = RATE_LIMITS[action]
+    checks = (
+        (f"{action}:user:{user_id}", limit),
+        (f"{action}:ip:{client_ip(request)}", limit * IP_LIMIT_MULTIPLIER),
+    )
+    for bucket, max_hits in checks:
+        retry_after = rate_limiter.hit(bucket, max_hits, window)
+        if retry_after:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests. Please slow down and try again shortly.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _as_uuid(value: str, what: str) -> str:
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"{what} not found")
+
+
+def require_owned_session(session_id: str, user_id: str) -> dict:
+    session_id = _as_uuid(session_id, "Session")
+    result = (
+        supabase.table("session")
+        .select("*")
+        .eq("id", session_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return result.data[0]
+
+
+def require_owned_documents(session_id: str, file_ids: List[str], user_id: str) -> List[str]:
+    """Check every file id belongs to a folder of this user's session."""
+    require_owned_session(session_id, user_id)
+    ids = list(dict.fromkeys(_as_uuid(f, "File") for f in file_ids))
+    if not ids:
+        return ids
+
+    folders = supabase.table("folder").select("id").eq("session_id", session_id).execute()
+    folder_ids = [f["id"] for f in folders.data]
+    found = []
+    if folder_ids:
+        docs = (
+            supabase.table("documents")
+            .select("id")
+            .in_("folder_id", folder_ids)
+            .in_("id", ids)
+            .execute()
+        )
+        found = [d["id"] for d in docs.data]
+    if len(found) != len(ids):
+        raise HTTPException(
+            status_code=404, detail="One or more files were not found in this session"
+        )
+    return ids
+
+
+def require_owned_document(file_id: str, user_id: str) -> dict:
+    """Load a document row only if its session belongs to the caller."""
+    file_id = _as_uuid(file_id, "File")
+    doc = supabase.table("documents").select("*").eq("id", file_id).execute()
+    if not doc.data or not doc.data[0].get("folder_id"):
+        raise HTTPException(status_code=404, detail="File not found")
+
+    folder = (
+        supabase.table("folder")
+        .select("session_id")
+        .eq("id", doc.data[0]["folder_id"])
+        .execute()
+    )
+    session_id = folder.data[0].get("session_id") if folder.data else None
+    if not session_id:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    owned = (
+        supabase.table("session")
+        .select("id")
+        .eq("id", session_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    if not owned.data:
+        raise HTTPException(status_code=404, detail="File not found")
+    return doc.data[0]
+
+
+# ─────────────────────────────────────────────
 # Session helpers
 # ─────────────────────────────────────────────
 
 
-def check_create_session(session_id):
+def check_create_session(session_id, user_id):
     if session_id is None:
-        new_session = supabase.table("session").insert({}).execute()
+        new_session = supabase.table("session").insert({"user_id": user_id}).execute()
         return {"session": new_session.data[0], "messages": [], "context_summary": None}
 
-    check_session = supabase.table("session").select("*").eq("id", session_id).execute()
-
-    if not check_session.data:
-        new_session = supabase.table("session").insert({}).execute()
-        return {"session": new_session.data[0], "messages": [], "context_summary": None}
-
-    session_row = check_session.data[0]
+    # Existing sessions must belong to the caller (404 otherwise, whether the
+    # session is missing or someone else's).
+    session_row = require_owned_session(session_id, user_id)
     context_summary = session_row.get("context_summary")
 
     # Fetch messages descending (newest first)
@@ -664,40 +841,48 @@ async def root():
     return {"message": "Hello World"}
 
 
-@app.post("/testfile")
-async def analyze_file(file: UploadFile = File(...)):
-    return {
-        "file_name": file.filename,
-        "file_type": file.content_type,
-        "file_headers": file.headers,
-        "file_size": file.size,
-        "file": file.file,
-    }
-
-
-@app.get("/getFile")
-async def get_file(file_path: str):
-    response = fetch_from_private_bucket(file_path)
-    return {"file_download_info": response}
-
-
 @app.post("/uploadfile")
-async def read_file(file: UploadFile = File(...), session_id: Optional[str] = None):
-    print("=== UPLOAD CALLED ===")
-    print("session_id received:", session_id)
-    print("file:", file.filename)
+async def read_file(
+    request: Request,
+    file: UploadFile = File(...),
+    session_id: str = Query(...),
+    user_id: str = Depends(get_current_user),
+):
+    enforce_rate_limit(request, user_id, "upload")
+    require_owned_session(session_id, user_id)
+
+    # Cheap early rejection; the capped read below is what actually bounds memory.
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + 64 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File is too large. The maximum size is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
+
     try:
-        contents = await file.read()
+        contents = await file.read(MAX_UPLOAD_BYTES + 1)
+        try:
+            validate_pdf(contents, MAX_UPLOAD_BYTES, MAX_PDF_PAGES)
+        except UploadRejected as rejected:
+            raise HTTPException(
+                status_code=rejected.status_code, detail=rejected.detail
+            ) from rejected
 
         folder_id = create_folder(session_id=session_id)
         if not folder_id or folder_id == "Error in storing folder":
             raise RuntimeError("Could not create or reuse a folder for this session")
 
-        unique_path = f"{uuid.uuid4()}_{file.filename}"
+        # Never trust the client's filename or content type for the storage path.
+        unique_path = (
+            f"{user_id}/{session_id}/{uuid.uuid4()}_{safe_storage_filename(file.filename)}"
+        )
 
-        store_file_to_bucket = store_to_bucket(unique_path, contents, file.content_type)
+        store_file_to_bucket = store_to_bucket(unique_path, contents, "application/pdf")
         store_file_to_table = store_file(
-            file.filename, store_file_to_bucket.path, folder_id, file.content_type
+            display_name(file.filename),
+            store_file_to_bucket.path,
+            folder_id,
+            "application/pdf",
         )
 
         if not store_file_to_table:
@@ -708,18 +893,32 @@ async def read_file(file: UploadFile = File(...), session_id: Optional[str] = No
         raise
     except Exception as error:
         logger.exception("Upload failed")
-        raise HTTPException(status_code=500, detail=str(error)) from error
+        raise HTTPException(
+            status_code=500, detail="Upload failed. Please try again."
+        ) from error
 
 
 @app.post("/process_file")
-async def process_file(file_id: str):
+async def process_file(
+    request: Request,
+    file_id: str,
+    user_id: str = Depends(get_current_user),
+):
+    enforce_rate_limit(request, user_id, "process")
+    file_info_row = require_owned_document(file_id, user_id)
     try:
-        file_info = supabase.table("documents").select("*").eq("id", file_id).execute()
+        # Already indexed? Don't embed (and pay for) the same document twice.
+        existing = (
+            supabase.table("chunks_and_embeddings")
+            .select("id")
+            .eq("document_id", file_id)
+            .limit(1)
+            .execute()
+        )
+        if existing.data:
+            return {"message": {"message": "File was already processed"}}
 
-        if not file_info.data:
-            raise HTTPException(status_code=404, detail="File does not exist")
-
-        file = fetch_from_private_bucket(file_info.data[0]["file_path"])
+        file = fetch_from_private_bucket(file_info_row["file_path"])
         organize_file = read_pdf(file)
         if not organize_file:
             raise HTTPException(
@@ -738,15 +937,22 @@ async def process_file(file_id: str):
 
 
 @app.get("/sessions")
-async def get_sessions():
+async def get_sessions(user_id: str = Depends(get_current_user)):
     sessions = (
-        supabase.table("session").select("*").order("created_at", desc=True).execute()
+        supabase.table("session")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .execute()
     )
     return sessions.data
 
 
 @app.get("/sessions/{session_id}/messages")
-async def get_session_messages(session_id: str):
+async def get_session_messages(
+    session_id: str, user_id: str = Depends(get_current_user)
+):
+    require_owned_session(session_id, user_id)
     messages = (
         supabase.table("messages")
         .select("*")
@@ -758,10 +964,19 @@ async def get_session_messages(session_id: str):
 
 
 @app.post("/conversation")
-async def conversation(request: UserQuery):
+async def conversation(
+    request: UserQuery,
+    http_request: Request,
+    user_id: str = Depends(get_current_user),
+):
+    enforce_rate_limit(http_request, user_id, "chat")
+    enforce_rate_limit(http_request, user_id, "chat_day")
+
     # ── Session & history ──────────────────────────────────────────────────
-    get_session = check_create_session(request.session_id)
+    get_session = check_create_session(request.session_id, user_id)
     session_id = get_session["session"]["id"]
+    # Only documents that belong to this user's session may be queried.
+    request.file_ids = require_owned_documents(session_id, request.file_ids, user_id)
     raw_messages = get_session["messages"]  # newest-first from DB
     context_summary = get_session["context_summary"]
 
@@ -798,14 +1013,19 @@ async def conversation(request: UserQuery):
 
 
 @app.post("/conversation/stream")
-async def conversation_stream(request: UserQuery):
-    print("=== STREAM REQUEST ===")
-    print("file_ids received:", request.file_ids)
-    print("session_id received:", request.session_id)
-    print("user_query:", request.user_query)
+async def conversation_stream(
+    request: UserQuery,
+    http_request: Request,
+    user_id: str = Depends(get_current_user),
+):
+    enforce_rate_limit(http_request, user_id, "chat")
+    enforce_rate_limit(http_request, user_id, "chat_day")
+
     # ── Session & history ──────────────────────────────────────────────────
-    get_session = check_create_session(request.session_id)
+    get_session = check_create_session(request.session_id, user_id)
     session_id = get_session["session"]["id"]
+    # Only documents that belong to this user's session may be queried.
+    request.file_ids = require_owned_documents(session_id, request.file_ids, user_id)
     raw_messages = get_session["messages"]
     context_summary = get_session["context_summary"]
 
@@ -887,7 +1107,10 @@ async def conversation_stream(request: UserQuery):
 
 
 @app.get("/sessions/{session_id}/files")
-async def get_session_files(session_id: str):
+async def get_session_files(
+    session_id: str, user_id: str = Depends(get_current_user)
+):
+    require_owned_session(session_id, user_id)
     folder = (
         supabase.table("folder").select("id").eq("session_id", session_id).execute()
     )
@@ -908,6 +1131,9 @@ async def get_session_files(session_id: str):
 
 
 @app.post("/conversation/init")
-async def init_conversation():
-    new_session = supabase.table("session").insert({}).execute()
+async def init_conversation(
+    request: Request, user_id: str = Depends(get_current_user)
+):
+    enforce_rate_limit(request, user_id, "init")
+    new_session = supabase.table("session").insert({"user_id": user_id}).execute()
     return {"session_id": new_session.data[0]["id"]}

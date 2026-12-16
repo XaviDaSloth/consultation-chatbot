@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { getApiUrl } from "@/lib/api";
+import { apiFetch, errorMessage } from "@/lib/api";
 import { UploadedFile } from "@/types";
 
 interface Props {
@@ -31,10 +31,8 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
       const formData = new FormData();
       formData.append("file", file);
 
-      const uploadRes = await fetch(
-        getApiUrl(
-          `/uploadfile?session_id=${encodeURIComponent(currentSessionId)}`,
-        ),
+      const uploadRes = await apiFetch(
+        `/uploadfile?session_id=${encodeURIComponent(currentSessionId)}`,
         {
           method: "POST",
           body: formData,
@@ -42,7 +40,12 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
       );
 
       if (!uploadRes.ok) {
-        throw new Error(`Upload failed with status ${uploadRes.status}`);
+        throw new Error(
+          await errorMessage(
+            uploadRes,
+            `Upload failed with status ${uploadRes.status}`,
+          ),
+        );
       }
 
       const { file_id } = await uploadRes.json();
@@ -53,13 +56,18 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
 
       setStatus("processing");
 
-      const processRes = await fetch(
-        getApiUrl(`/process_file?file_id=${encodeURIComponent(file_id)}`),
+      const processRes = await apiFetch(
+        `/process_file?file_id=${encodeURIComponent(file_id)}`,
         { method: "POST" },
       );
 
       if (!processRes.ok) {
-        throw new Error(`Processing failed with status ${processRes.status}`);
+        throw new Error(
+          await errorMessage(
+            processRes,
+            `Processing failed with status ${processRes.status}`,
+          ),
+        );
       }
 
       setStatus("idle");

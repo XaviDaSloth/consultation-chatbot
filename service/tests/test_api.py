@@ -1,0 +1,270 @@
+import json
+from io import BytesIO
+
+import pytest
+from pypdf import PdfWriter
+
+import main
+from conftest import USERS
+
+
+def pdf_bytes(pages=1):
+    w = PdfWriter()
+    for _ in range(pages):
+        w.add_blank_page(72, 72)
+    buf = BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def stub_ai(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "ask_ai",
+        lambda **_kw: main.AIResponse(direct_answer="hello", supporting_and_evidence=[]),
+    )
+
+
+# ── authentication ─────────────────────────────────────────────────────────
+
+PROTECTED = [
+    ("get", "/sessions"),
+    ("get", "/sessions/11111111-1111-4111-8111-111111111111/messages"),
+    ("get", "/sessions/11111111-1111-4111-8111-111111111111/files"),
+    ("post", "/conversation/init"),
+    ("post", "/process_file?file_id=11111111-1111-4111-8111-111111111111"),
+    ("post", "/uploadfile?session_id=11111111-1111-4111-8111-111111111111"),
+    ("post", "/conversation"),
+    ("post", "/conversation/stream"),
+]
+
+
+@pytest.mark.parametrize("method,path", PROTECTED)
+def test_requires_token(client, method, path):
+    assert getattr(client, method)(path).status_code == 401
+
+
+@pytest.mark.parametrize("method,path", PROTECTED)
+def test_rejects_invalid_token(client, method, path):
+    r = getattr(client, method)(path, headers={"Authorization": "Bearer nope"})
+    assert r.status_code == 401
+
+
+def test_debug_endpoints_removed(client, alice):
+    assert client.get("/getFile?file_path=x", headers=alice).status_code == 404
+    assert client.post("/testfile", headers=alice).status_code == 404
+
+
+# ── ownership ──────────────────────────────────────────────────────────────
+
+
+def test_sessions_list_only_returns_own(client, alice, bob, make_session):
+    mine = make_session("token-alice", with_file=False)
+    make_session("token-bob", with_file=False)
+    ids = [s["id"] for s in client.get("/sessions", headers=alice).json()]
+    assert ids == [mine["session_id"]]
+
+
+def test_cannot_read_other_users_session(client, bob, make_session):
+    s = make_session("token-alice")
+    sid = s["session_id"]
+    assert client.get(f"/sessions/{sid}/messages", headers=bob).status_code == 404
+    assert client.get(f"/sessions/{sid}/files", headers=bob).status_code == 404
+
+
+def test_owner_can_read_own_session(client, alice, make_session):
+    s = make_session("token-alice")
+    sid = s["session_id"]
+    assert client.get(f"/sessions/{sid}/messages", headers=alice).status_code == 200
+    files = client.get(f"/sessions/{sid}/files", headers=alice).json()
+    assert [f["id"] for f in files] == [s["file_id"]]
+
+
+def test_malformed_ids_are_404_not_500(client, alice):
+    assert client.get("/sessions/not-a-uuid/messages", headers=alice).status_code == 404
+    assert client.post("/process_file?file_id=zzz", headers=alice).status_code == 404
+
+
+def test_cannot_chat_in_other_users_session(client, bob, make_session):
+    s = make_session("token-alice")
+    r = client.post(
+        "/conversation/stream",
+        headers=bob,
+        json={"file_ids": [], "user_query": "hi", "session_id": s["session_id"]},
+    )
+    assert r.status_code == 404
+
+
+def test_cannot_query_other_users_documents(client, bob, make_session):
+    alice_s = make_session("token-alice")
+    bob_s = make_session("token-bob", with_file=False)
+    for path in ("/conversation/stream", "/conversation"):
+        r = client.post(
+            path,
+            headers=bob,
+            json={
+                "file_ids": [alice_s["file_id"]],
+                "user_query": "show me their data",
+                "session_id": bob_s["session_id"],
+            },
+        )
+        assert r.status_code == 404, path
+
+
+def test_document_from_own_other_session_is_rejected(client, alice, make_session):
+    first = make_session("token-alice")
+    second = make_session("token-alice", with_file=False)
+    r = client.post(
+        "/conversation/stream",
+        headers=alice,
+        json={
+            "file_ids": [first["file_id"]],
+            "user_query": "hi",
+            "session_id": second["session_id"],
+        },
+    )
+    assert r.status_code == 404
+
+
+def test_owner_can_stream_and_messages_persist(client, alice, db, make_session):
+    s = make_session("token-alice")
+    r = client.post(
+        "/conversation/stream",
+        headers=alice,
+        json={
+            "file_ids": [s["file_id"]],
+            "user_query": "hi",
+            "session_id": s["session_id"],
+        },
+    )
+    assert r.status_code == 200
+    events = [
+        json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")
+    ]
+    assert events[0] == {"type": "session", "session_id": s["session_id"]}
+    assert events[-1] == {"type": "done"}
+    assert len(db.tables["messages"]) == 2
+
+
+def test_new_session_is_owned_by_creator(client, alice, db):
+    r = client.post("/conversation/init", headers=alice)
+    assert r.status_code == 200
+    assert db.tables["session"][0]["user_id"] == USERS["token-alice"]
+
+
+def test_cannot_process_other_users_file(client, bob, make_session):
+    s = make_session("token-alice")
+    r = client.post(f"/process_file?file_id={s['file_id']}", headers=bob)
+    assert r.status_code == 404
+
+
+def test_process_file_is_idempotent(client, alice, db, make_session):
+    s = make_session("token-alice")
+    db.table("chunks_and_embeddings").insert({"document_id": s["file_id"]}).execute()
+    r = client.post(f"/process_file?file_id={s['file_id']}", headers=alice)
+    assert r.status_code == 200
+    assert "already" in json.dumps(r.json())
+
+
+# ── uploads ────────────────────────────────────────────────────────────────
+
+
+def upload(client, headers, session_id, content, name="doc.pdf", ctype="application/pdf"):
+    return client.post(
+        f"/uploadfile?session_id={session_id}",
+        headers=headers,
+        files={"file": (name, content, ctype)},
+    )
+
+
+def test_upload_stores_safely_named_pdf(client, alice, db, make_session):
+    s = make_session("token-alice", with_file=False)
+    r = upload(client, alice, s["session_id"], pdf_bytes(), name="../../etc/pass wd.pdf")
+    assert r.status_code == 200, r.text
+    (path,) = db.files.keys()
+    assert path.startswith(f"{USERS['token-alice']}/{s['session_id']}/")
+    assert ".." not in path and " " not in path and path.endswith("pass_wd.pdf")
+    assert db.files[path][1]["content_type"] == "application/pdf"
+    assert db.tables["documents"][0]["doc_name"] == "pass wd.pdf"
+
+
+def test_upload_ignores_client_declared_type(client, alice, db, make_session):
+    s = make_session("token-alice", with_file=False)
+    r = upload(client, alice, s["session_id"], b"MZ\x90 not a pdf", ctype="application/pdf")
+    assert r.status_code == 422
+    assert not db.files
+
+
+def test_upload_too_large(client, alice, monkeypatch, make_session):
+    monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 500)
+    s = make_session("token-alice", with_file=False)
+    r = upload(client, alice, s["session_id"], pdf_bytes(1) + b"0" * 2000)
+    assert r.status_code == 413
+
+
+def test_upload_too_many_pages(client, alice, monkeypatch, make_session):
+    monkeypatch.setattr(main, "MAX_PDF_PAGES", 2)
+    s = make_session("token-alice", with_file=False)
+    r = upload(client, alice, s["session_id"], pdf_bytes(3))
+    assert r.status_code == 422 and "pages" in r.json()["detail"]
+
+
+def test_cannot_upload_into_other_users_session(client, bob, db, make_session):
+    s = make_session("token-alice", with_file=False)
+    r = upload(client, bob, s["session_id"], pdf_bytes())
+    assert r.status_code == 404
+    assert not db.files
+
+
+def test_upload_requires_session_id(client, alice):
+    r = client.post("/uploadfile", headers=alice, files={"file": ("a.pdf", pdf_bytes())})
+    assert r.status_code == 422
+
+
+# ── input limits, rate limits, CORS ────────────────────────────────────────
+
+
+def test_query_length_and_file_count_limits(client, alice, make_session):
+    s = make_session("token-alice")
+    base = {"file_ids": [], "session_id": s["session_id"]}
+    too_long = {**base, "user_query": "x" * (main.MAX_QUERY_CHARS + 1)}
+    empty = {**base, "user_query": ""}
+    many = {**base, "user_query": "hi", "file_ids": ["a"] * (main.MAX_FILES_PER_QUERY + 1)}
+    for body in (too_long, empty, many):
+        assert client.post("/conversation/stream", headers=alice, json=body).status_code == 422
+
+
+def test_rate_limit_per_user(client, alice, bob, monkeypatch):
+    monkeypatch.setitem(main.RATE_LIMITS, "init", (2, 3600))
+    assert client.post("/conversation/init", headers=alice).status_code == 200
+    assert client.post("/conversation/init", headers=alice).status_code == 200
+    r = client.post("/conversation/init", headers=alice)
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
+    assert client.post("/conversation/init", headers=bob).status_code == 200
+
+
+def test_rate_limit_per_ip_across_accounts(client, alice, bob, monkeypatch):
+    monkeypatch.setitem(main.RATE_LIMITS, "init", (1, 3600))
+    monkeypatch.setattr(main, "IP_LIMIT_MULTIPLIER", 2)
+    assert client.post("/conversation/init", headers=alice).status_code == 200
+    assert client.post("/conversation/init", headers=bob).status_code == 200
+    # same IP has now used its budget of 2, regardless of account
+    assert client.post("/conversation/init", headers=bob).status_code == 429
+
+
+def test_cors_only_allows_listed_origins(client):
+    def preflight(origin):
+        return client.options(
+            "/sessions",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
+
+    assert preflight("http://localhost:3000").headers.get("access-control-allow-origin") == "http://localhost:3000"
+    for evil in ("https://evil.vercel.app", "http://192.168.1.50:3000", "https://example.com"):
+        assert "access-control-allow-origin" not in preflight(evil).headers
+    assert "access-control-allow-credentials" not in preflight("http://localhost:3000").headers

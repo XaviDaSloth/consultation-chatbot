@@ -1,3 +1,5 @@
+import { getAccessToken, resetAuth } from "@/lib/supabase";
+
 const DEFAULT_API_PORT = "8000";
 
 export function getApiUrl(path = "") {
@@ -33,4 +35,34 @@ export function getApiUrl(path = "") {
 function normalizeApiUrl(url: string) {
   const withProtocol = /^https?:\/\//i.test(url) ? url : `https://${url}`;
   return withProtocol.replace(/\/$/, "");
+}
+
+/** fetch() against the API with the user's bearer token attached. */
+export async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  async function send() {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${await getAccessToken()}`);
+    return fetch(getApiUrl(path), { ...init, headers });
+  }
+
+  const res = await send();
+  if (res.status !== 401) return res;
+
+  // Token rejected (e.g. the user was deleted): start a fresh identity once.
+  await resetAuth();
+  return send();
+}
+
+/** Pulls a human-readable message out of an error response. */
+export async function errorMessage(res: Response, fallback: string) {
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === "string") return body.detail;
+  } catch {
+    // Not JSON; use the fallback.
+  }
+  return fallback;
 }

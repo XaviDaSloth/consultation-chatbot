@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getApiUrl } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { Session } from "@/types";
 
 interface Props {
@@ -19,14 +19,14 @@ export default function Sidebar({
 
   useEffect(() => {
     async function fetchSessions() {
-      const res = await fetch(getApiUrl("/sessions"));
+      const res = await apiFetch("/sessions");
+      if (!res.ok) return;
       const data = (await res.json()) as Session[];
 
       const withPreviews = await Promise.all(
         data.map(async (session) => {
-          const msgRes = await fetch(
-            getApiUrl(`/sessions/${session.id}/messages`),
-          );
+          const msgRes = await apiFetch(`/sessions/${session.id}/messages`);
+          if (!msgRes.ok) return { ...session, firstMessage: "New session" };
           const msgs = (await msgRes.json()) as { content?: string }[];
           const first = msgs[msgs.length - 1];
 

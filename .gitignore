@@ -264,3 +264,6 @@ service/venv/
 
 # Uploaded files (if stored locally)
 service/uploads/
+
+# Supabase CLI local state
+supabase/.temp/

@@ -162,6 +162,8 @@ Create a `.env.local` file in the `frontend/chatbot/` folder:
 
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
 
 Update `next.config.ts` if accessing from a local network device:
@@ -191,8 +193,9 @@ The app will be available at `http://localhost:3000`.
 All migrations are in the `supabase/migrations/` folder. Run them **in order** in your Supabase SQL editor:
 
 1. Go to your Supabase project → **SQL Editor**
-2. Open and run `001_initial_schema.sql`
-3. Run any subsequent numbered files in order
+2. Run each file in `supabase/migrations/` in filename order (start with `20260317152410_initial_schema.sql`)
+3. Then run `20261216000000_security_hardening.sql` (ownership column, RLS, fixed-size embedding column, private bucket)
+4. Go to **Authentication → Sign In / Providers** and enable **Allow anonymous sign-ins**. Each browser gets its own anonymous account, so no login screen is needed, and enabling CAPTCHA protection there is recommended
 
 Or run them all at once if you have the Supabase CLI:
 
@@ -253,12 +256,18 @@ supabase db push
 | `SUPABASE_URL`         | Your Supabase project URL                |
 | `SUPABASE_SERVICE_KEY` | Supabase service role key (not anon key) |
 | `OPENAI_API_KEY`       | Your OpenAI API key                      |
+| `FRONTEND_ORIGIN`      | Allowed browser origin(s), comma-separated (e.g. `https://your-app.vercel.app`). `localhost:3000` is always allowed |
+| `MAX_UPLOAD_MB`        | Optional. Max PDF size, default `10`     |
+| `MAX_PDF_PAGES`        | Optional. Max PDF pages, default `100`   |
+| `TRUST_PROXY_HEADERS`  | Optional. Set `true` only behind a proxy that sets `X-Forwarded-For`, so rate limits use the real client IP |
 
 ### Frontend (`frontend/chatbot/.env.local`)
 
 | Variable              | Description                |
 | --------------------- | -------------------------- |
 | `NEXT_PUBLIC_API_URL` | URL of the FastAPI backend |
+| `NEXT_PUBLIC_SUPABASE_URL` | Your Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/publishable key (safe for the browser; tables are locked by RLS) |
 
 ---
 
@@ -276,7 +285,7 @@ supabase db push
 ## 🐛 Common Issues
 
 **`Failed to fetch` on upload**
-→ Check CORS settings in `main.py`. Add your frontend origin to `allow_origins`.
+→ Add your frontend origin to `FRONTEND_ORIGIN` in `service/.env` (exact origin, no wildcards; `*.vercel.app` is no longer allowed).
 
 **`ERR_INCOMPLETE_CHUNKED_ENCODING` on streaming**
 → Make sure `asyncio.sleep(0)` is inside the streaming loop and the `StreamingResponse` includes `X-Accel-Buffering: no` header.
