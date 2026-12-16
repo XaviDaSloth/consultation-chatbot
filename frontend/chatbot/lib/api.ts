@@ -64,5 +64,8 @@ export async function errorMessage(res: Response, fallback: string) {
   } catch {
     // Not JSON; use the fallback.
   }
+  if (res.status === 413) return "That file is too large.";
+  if (res.status === 429) return "Too many requests. Please wait a moment and try again.";
+  if (res.status >= 500) return "The server had a problem. Please try again in a moment.";
   return fallback;
 }

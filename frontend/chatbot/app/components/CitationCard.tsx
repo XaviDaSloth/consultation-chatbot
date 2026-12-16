@@ -8,31 +8,31 @@ export default function CitationCard({
   if (!evidence.length) return null;
 
   return (
-    <div className="space-y-2 border-t border-gray-800 pt-3">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-        Sources
-      </p>
-      <div className="space-y-2">
+    <details className="group border-t border-gray-800 pt-3">
+      <summary className="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-gray-400 hover:text-gray-200 focus-visible:outline-2 focus-visible:outline-teal-400">
+        Sources ({evidence.length})
+      </summary>
+      <ol className="mt-2 space-y-2">
         {evidence.map((item, i) => (
-          <div
+          <li
             key={i}
             className="rounded-md border border-gray-800 bg-gray-950/60 px-3 py-2 text-xs text-gray-300"
           >
             <p className="leading-5 text-gray-200">
+              <span className="mr-1.5 text-gray-400">[{i + 1}]</span>
               &quot;{item.extracted_specific_citation}&quot;
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-gray-500">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400">
               {item.doc_name && (
                 <span className="max-w-full truncate rounded bg-gray-800 px-2 py-0.5 text-gray-300">
                   {item.doc_name}
                 </span>
               )}
               <span>Page {item.page_no}</span>
-              <span>Chunk {item.chunk_id}</span>
             </div>
-          </div>
+          </li>
         ))}
-      </div>
-    </div>
+      </ol>
+    </details>
   );
 }

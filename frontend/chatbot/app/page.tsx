@@ -8,6 +8,12 @@ import Sidebar from "./components/Sidebar";
 import { apiFetch, errorMessage } from "@/lib/api";
 import { Message, UploadedFile } from "@/types";
 
+const STARTERS = [
+  "What is this document about?",
+  "Summarize the key findings",
+  "List the main conclusions",
+];
+
 type SessionFile = { id: string; doc_name: string; status?: string };
 type SessionMessage = { message_source: "user" | "ai"; content: string };
 type StreamEvent =
@@ -27,6 +33,10 @@ export default function Home() {
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   // Bumped on every session switch so late responses from the old one are ignored.
   const epochRef = useRef(0);
@@ -36,8 +46,25 @@ export default function Home() {
   const lastMessage = messages[messages.length - 1];
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (stickToBottomRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
   }, [messages]);
+
+  // Grow the textarea with its content (up to a cap).
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
+
+  function handleScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  }
 
   function resetStream() {
     abortRef.current?.abort();
@@ -197,6 +224,7 @@ export default function Home() {
       { role: "ai", content: "", isStreaming: true },
     ]);
     if (!retryQuery) setInput("");
+    stickToBottomRef.current = true;
     setLoading(true);
 
     try {
@@ -269,21 +297,42 @@ export default function Home() {
         updateLast((m) => (m.isStreaming ? { ...m, isStreaming: false } : m));
         setLoading(false);
         abortRef.current = null;
+        inputRef.current?.focus();
       }
     }
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gray-950 text-white">
+    <div className="flex h-dvh overflow-hidden bg-gray-950 text-white">
       <Sidebar
         activeSessionId={sessionId}
         onSelectSession={handleSelectSession}
         onNewChat={handleNewChat}
         refreshToken={loading}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
       />
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-20 bg-black/60 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="border-b border-gray-800 bg-gray-950/95 px-5 py-4">
+        <div className="border-b border-gray-800 bg-gray-950/95 px-4 py-3 sm:px-5 sm:py-4">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open chat list"
+            className="mb-3 flex items-center gap-2 rounded-md border border-gray-800 px-2.5 py-1.5 text-xs text-gray-200 focus-visible:outline-2 focus-visible:outline-teal-400 md:hidden"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+              <path d="M2 4h12M2 8h12M2 12h12" />
+            </svg>
+            Chats
+          </button>
           <FileUploader
             onFileReady={handleFileReady}
             onBeforeUpload={ensureSession}
@@ -291,7 +340,7 @@ export default function Home() {
 
           {sessionFiles.length > 0 && (
             <div className="mt-3 space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
                 Files in this chat
               </p>
               <div className="flex flex-wrap gap-2">
@@ -307,9 +356,13 @@ export default function Home() {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-gray-950">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto bg-gray-950"
+        >
           {sessionLoading ? (
-            <div className="flex h-full flex-col items-center justify-center text-gray-500">
+            <div className="flex h-full flex-col items-center justify-center text-gray-400">
               <div className="mb-3 h-8 w-8 rounded-full border-2 border-teal-500 border-t-transparent animate-spin" />
               <p className="text-sm">Loading session...</p>
             </div>
@@ -328,15 +381,42 @@ export default function Home() {
             </div>
           ) : messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-              <div className="max-w-sm">
-                <p className="text-lg font-medium text-gray-200">
-                  Upload a PDF to start
-                </p>
-                <p className="mt-2 text-sm leading-6 text-gray-500">
-                  Ask questions, compare sections, and pull cited answers from
-                  your documents.
-                </p>
-              </div>
+              {canChat ? (
+                <div className="max-w-md">
+                  <p className="text-lg font-medium text-gray-200">
+                    Ask about {sessionFiles.length === 1 ? "your document" : `your ${sessionFiles.length} documents`}
+                  </p>
+                  <p className="mt-2 text-sm leading-6 text-gray-400">
+                    Answers come with cited sources. Try one of these:
+                  </p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    {STARTERS.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => {
+                          setInput(q);
+                          inputRef.current?.focus();
+                        }}
+                        className="rounded-full border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-teal-500 hover:text-teal-300 focus-visible:outline-2 focus-visible:outline-teal-400"
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="max-w-sm">
+                  <p className="text-lg font-medium text-gray-200">
+                    {sessionId ? "No documents in this chat" : "Upload a PDF to start"}
+                  </p>
+                  <p className="mt-2 text-sm leading-6 text-gray-400">
+                    {sessionId
+                      ? "Add a PDF above to ask questions in this chat."
+                      : "Ask questions, compare sections, and pull cited answers from your documents."}
+                  </p>
+                </div>
+              )}
             </div>
           ) : (
             <ChatWindow messages={messages} />
@@ -344,24 +424,37 @@ export default function Home() {
           <div ref={bottomRef} />
         </div>
 
-        <div className="border-t border-gray-800 bg-gray-950 px-5 py-4">
+        <div className="border-t border-gray-800 bg-gray-950 px-4 py-3 sm:px-5 sm:py-4">
           {!canChat && (
-            <p className="mb-2 text-center text-xs text-gray-600">
-              Upload at least one PDF to start chatting
+            <p className="mb-2 text-center text-xs text-gray-400">
+              {sessionId
+                ? "Add a PDF to ask questions in this chat"
+                : "Upload at least one PDF to start chatting"}
             </p>
           )}
-          <div className="flex gap-2">
-            <input
-              className="flex-1 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm outline-none transition-colors placeholder-gray-600 focus:border-teal-500"
+          <div className="flex items-end gap-2">
+            <label htmlFor="chat-input" className="sr-only">
+              Ask a question about your PDFs
+            </label>
+            <textarea
+              id="chat-input"
+              ref={inputRef}
+              rows={1}
+              className="max-h-40 flex-1 resize-none rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm outline-none transition-colors placeholder-gray-500 focus-visible:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500/40"
               placeholder={
                 canChat
-                  ? "Ask something about your PDFs..."
+                  ? "Ask something about your PDFs… (Shift+Enter for a new line)"
                   : "Upload a file first..."
               }
               value={input}
-              disabled={!canChat || loading}
+              disabled={!canChat}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && sendMessage()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  sendMessage();
+                }
+              }}
             />
             {loading ? (
               <button
@@ -393,6 +486,9 @@ export default function Home() {
               </>
             )}
           </div>
+          <p className="mt-2 text-center text-xs text-gray-400">
+            AI can make mistakes. Check the cited sources.
+          </p>
         </div>
       </main>
     </div>
