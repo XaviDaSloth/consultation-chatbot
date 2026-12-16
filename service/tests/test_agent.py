@@ -224,3 +224,15 @@ def test_quote_in_chunk_accepts_faithful_quotes(quote):
 )
 def test_quote_in_chunk_rejects_invented_quotes(quote):
     assert not agent.quote_in_chunk(quote, CHUNK)
+
+
+def test_first_step_forces_a_search_when_documents_are_loaded(ai):
+    ai.script = [ai_message("from overview"), answer_stream("x")]
+    overviews = [{"doc_name": "a.pdf", "summary": "Fee is $48,000."}]
+    list(run_agent(ai, lambda q: [], "fee?", [], None, overviews))
+    assert ai.chat_calls[0]["tool_choice"] == "required"
+    # Later steps (and no-document chats) are not forced.
+    ai.chat_calls.clear()
+    ai.script = [ai_message("hi"), answer_stream("x")]
+    list(run_agent(ai, lambda q: [], "hi", [], None, []))
+    assert "tool_choice" not in ai.chat_calls[0]
