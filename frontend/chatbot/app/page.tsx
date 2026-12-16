@@ -315,6 +315,9 @@ export default function Home() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <p className="bg-brand-soft px-4 py-1.5 text-center text-xs text-brand">
+          This is a demo. It&apos;s limited to 15 questions per day, so please don&apos;t upload sensitive files.
+        </p>
         {/* Same element in both states so an upload in progress survives the layout change. */}
         <section
           className={

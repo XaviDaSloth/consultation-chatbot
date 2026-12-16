@@ -384,3 +384,15 @@ def test_document_signed_url_owner_only(client, alice, bob, db, make_session):
     assert client.get(f"/documents/{made['file_id']}/url", headers=bob).status_code == 404
     res = client.get(f"/documents/{made['file_id']}/url", headers=alice)
     assert res.status_code == 200 and "signed.example" in res.json()["url"]
+
+
+def test_daily_chat_cap_message(client, alice, monkeypatch, make_session):
+    import main
+
+    monkeypatch.setitem(main.RATE_LIMITS, "chat_day", (1, 86400))
+    s = make_session("token-alice")
+    body = {"file_ids": [s["file_id"]], "user_query": "hi", "session_id": s["session_id"]}
+    client.post("/conversation", json=body, headers=alice)
+    r = client.post("/conversation", json=body, headers=alice)
+    assert r.status_code == 429
+    assert "Demo limit reached" in r.json()["detail"]

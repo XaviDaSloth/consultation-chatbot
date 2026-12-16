@@ -111,12 +111,14 @@ TRUST_PROXY_HEADERS = os.environ.get("TRUST_PROXY_HEADERS", "").lower() == "true
 # action -> (max requests, window seconds), per user. Each client IP gets
 # IP_LIMIT_MULTIPLIER times the budget, because anonymous accounts are cheap
 # to create and a per-user limit alone could be dodged.
+# Demo cap on questions per user per day (set DAILY_CHAT_LIMIT to change it).
+DAILY_CHAT_LIMIT = _env_int("DAILY_CHAT_LIMIT", 15)
 RATE_LIMITS = {
     "init": (30, 3600),
     "upload": (20, 3600),
     "process": (20, 3600),
     "chat": (30, 600),
-    "chat_day": (200, 86400),
+    "chat_day": (DAILY_CHAT_LIMIT, 86400),
 }
 IP_LIMIT_MULTIPLIER = 3
 rate_limiter = RateLimiter()
@@ -250,9 +252,14 @@ def enforce_rate_limit(request: Request, user_id: str, action: str) -> None:
     for bucket, max_hits in checks:
         retry_after = rate_limiter.hit(bucket, max_hits, window)
         if retry_after:
+            detail = (
+                f"Demo limit reached: {limit} questions per day. Please come back tomorrow."
+                if action == "chat_day"
+                else "Too many requests. Please slow down and try again shortly."
+            )
             raise HTTPException(
                 status_code=429,
-                detail="Too many requests. Please slow down and try again shortly.",
+                detail=detail,
                 headers={"Retry-After": str(retry_after)},
             )
 
