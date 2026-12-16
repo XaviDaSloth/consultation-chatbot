@@ -292,8 +292,12 @@ export default function Home() {
     }
   }
 
+  // First-run state: nothing uploaded and nothing to show yet.
+  const hero =
+    !canChat && messages.length === 0 && !sessionLoading && !sessionError;
+
   return (
-    <div className="flex h-dvh overflow-hidden bg-gray-950 text-white">
+    <div className="flex h-dvh overflow-hidden bg-paper text-ink">
       <Sidebar
         activeSessionId={sessionId}
         onSelectSession={handleSelectSession}
@@ -304,82 +308,101 @@ export default function Home() {
       />
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-20 bg-black/60 md:hidden"
+          className="fixed inset-0 z-20 bg-black/40 md:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="border-b border-gray-800 bg-gray-950/95 px-4 py-3 sm:px-5 sm:py-4">
+        {/* Same element in both states so an upload in progress survives the layout change. */}
+        <section
+          className={
+            hero
+              ? "flex flex-1 flex-col items-center justify-center overflow-y-auto px-6"
+              : "flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/80 px-4 py-3 backdrop-blur sm:px-6"
+          }
+        >
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
             aria-label="Open chat list"
-            className="mb-3 flex items-center gap-2 rounded-md border border-gray-800 px-2.5 py-1.5 text-xs text-gray-200 focus-visible:outline-2 focus-visible:outline-teal-400 md:hidden"
+            className={`items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink md:hidden ${
+              hero ? "absolute left-4 top-4 flex" : "flex"
+            }`}
           >
             <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
               <path d="M2 4h12M2 8h12M2 12h12" />
             </svg>
             Chats
           </button>
-          <FileUploader
-            onFileReady={handleFileReady}
-            onBeforeUpload={ensureSession}
-          />
 
-          {sessionFiles.length > 0 && (
-            <div className="mt-3 space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                Files in this chat
+          {hero ? (
+            <div className="mb-6 max-w-xl text-center">
+              <h2 className="font-serif text-4xl font-medium leading-tight text-ink sm:text-5xl">
+                {sessionId ? "Add a PDF to this chat" : "Ask your documents"}
+              </h2>
+              <p className="mt-3 text-base leading-7 text-muted">
+                Upload a PDF and ask questions in plain language. Every answer
+                quotes the passages it came from.
               </p>
-              <div className="flex flex-wrap gap-2">
+            </div>
+          ) : (
+            sessionFiles.length > 0 && (
+              <ul className="flex min-w-0 flex-1 flex-wrap gap-2" aria-label="Files in this chat">
                 {sessionFiles.map((f) => (
-                  <FileChip
-                    key={f.id}
-                    file={{ file_id: f.id, file_name: f.doc_name }}
-                    onRemove={handleRemoveFile}
-                  />
+                  <li key={f.id} className="min-w-0">
+                    <FileChip
+                      file={{ file_id: f.id, file_name: f.doc_name }}
+                      onRemove={handleRemoveFile}
+                    />
+                  </li>
                 ))}
-              </div>
-            </div>
+              </ul>
+            )
           )}
-        </div>
 
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          className="flex-1 overflow-y-auto bg-gray-950"
-        >
-          {sessionLoading ? (
-            <div className="flex h-full flex-col items-center justify-center text-gray-400">
-              <div className="mb-3 h-8 w-8 rounded-full border-2 border-teal-500 border-t-transparent animate-spin" />
-              <p className="text-sm">Loading session...</p>
-            </div>
-          ) : sessionError ? (
-            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-              <p className="text-sm text-red-300">{sessionError}</p>
-              {sessionId && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectSession(sessionId)}
-                  className="mt-3 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-900"
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-          ) : messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-              {canChat ? (
-                <div className="max-w-md">
-                  <p className="text-lg font-medium text-gray-200">
-                    Ask about {sessionFiles.length === 1 ? "your document" : `your ${sessionFiles.length} documents`}
+          <div className={hero ? "w-full max-w-xl" : "ml-auto"}>
+            <FileUploader
+              variant={hero ? "hero" : "compact"}
+              onFileReady={handleFileReady}
+              onBeforeUpload={ensureSession}
+            />
+          </div>
+        </section>
+
+        {!hero && (
+          <>
+            <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto">
+              {sessionLoading ? (
+                <div className="flex h-full flex-col items-center justify-center text-muted">
+                  <div className="mb-3 h-7 w-7 animate-spin rounded-full border-2 border-brand border-t-transparent" />
+                  <p className="text-sm">Loading chat…</p>
+                </div>
+              ) : sessionError ? (
+                <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                  <p className="text-sm text-danger">{sessionError}</p>
+                  {sessionId && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSession(sessionId)}
+                      className="mt-3 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink hover:border-brand"
+                    >
+                      Try again
+                    </button>
+                  )}
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                  <h2 className="font-serif text-3xl font-medium text-ink">
+                    What do you want to know?
+                  </h2>
+                  <p className="mt-2 text-muted">
+                    {sessionFiles.length === 1
+                      ? "Ask about your document, or start with one of these."
+                      : `Ask across your ${sessionFiles.length} documents, or start with one of these.`}
                   </p>
-                  <p className="mt-2 text-sm leading-6 text-gray-400">
-                    Answers come with cited sources. Try one of these:
-                  </p>
-                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
                     {STARTERS.map((q) => (
                       <button
                         key={q}
@@ -388,7 +411,7 @@ export default function Home() {
                           setInput(q);
                           inputRef.current?.focus();
                         }}
-                        className="rounded-full border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-teal-500 hover:text-teal-300 focus-visible:outline-2 focus-visible:outline-teal-400"
+                        className="rounded-full border border-line bg-surface px-4 py-2 text-sm text-ink transition-colors hover:border-brand hover:text-brand"
                       >
                         {q}
                       </button>
@@ -396,90 +419,79 @@ export default function Home() {
                   </div>
                 </div>
               ) : (
-                <div className="max-w-sm">
-                  <p className="text-lg font-medium text-gray-200">
-                    {sessionId ? "No documents in this chat" : "Upload a PDF to start"}
-                  </p>
-                  <p className="mt-2 text-sm leading-6 text-gray-400">
-                    {sessionId
-                      ? "Add a PDF above to ask questions in this chat."
-                      : "Ask questions, compare sections, and pull cited answers from your documents."}
-                  </p>
-                </div>
+                <ChatWindow messages={messages} />
               )}
+              <div ref={bottomRef} />
             </div>
-          ) : (
-            <ChatWindow messages={messages} />
-          )}
-          <div ref={bottomRef} />
-        </div>
 
-        <div className="border-t border-gray-800 bg-gray-950 px-4 py-3 sm:px-5 sm:py-4">
-          {!canChat && (
-            <p className="mb-2 text-center text-xs text-gray-400">
-              {sessionId
-                ? "Add a PDF to ask questions in this chat"
-                : "Upload at least one PDF to start chatting"}
-            </p>
-          )}
-          <div className="flex items-end gap-2">
-            <label htmlFor="chat-input" className="sr-only">
-              Ask a question about your PDFs
-            </label>
-            <textarea
-              id="chat-input"
-              ref={inputRef}
-              rows={1}
-              className="max-h-40 flex-1 resize-none rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm outline-none transition-colors placeholder-gray-500 focus-visible:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500/40"
-              placeholder={
-                canChat
-                  ? "Ask something about your PDFs… (Shift+Enter for a new line)"
-                  : "Upload a file first..."
-              }
-              value={input}
-              disabled={!canChat}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  sendMessage();
-                }
-              }}
-            />
-            {loading ? (
-              <button
-                type="button"
-                onClick={stopStreaming}
-                className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-medium text-gray-200 transition-colors hover:bg-gray-900"
-              >
-                Stop
-              </button>
-            ) : (
-              <>
-                {lastMessage?.failed && lastQueryRef.current && (
-                  <button
-                    type="button"
-                    onClick={() => sendMessage(lastQueryRef.current!)}
-                    className="rounded-lg border border-gray-700 px-4 py-3 text-sm text-gray-200 transition-colors hover:bg-gray-900"
-                  >
-                    Retry
-                  </button>
+            <div className="px-4 pb-4 pt-2 sm:px-6">
+              <div className="mx-auto w-full max-w-180">
+                {!canChat && (
+                  <p className="mb-2 text-center text-sm text-muted">
+                    Add a PDF to ask questions in this chat.
+                  </p>
                 )}
-                <button
-                  type="button"
-                  onClick={() => sendMessage()}
-                  disabled={!canChat || !input.trim()}
-                  className="rounded-lg bg-teal-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Send
-                </button>
-              </>
-            )}
-          </div>
-          <p className="mt-2 text-center text-xs text-gray-400">
-            AI can make mistakes. Check the cited sources.
-          </p>
-        </div>
+                <div className="flex items-end gap-2 rounded-2xl border border-line bg-surface p-2 shadow-sm focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
+                  <label htmlFor="chat-input" className="sr-only">
+                    Ask a question about your PDFs
+                  </label>
+                  <textarea
+                    id="chat-input"
+                    ref={inputRef}
+                    rows={1}
+                    className="max-h-40 flex-1 resize-none bg-transparent px-3 py-2 text-[15px] leading-6 text-ink outline-none placeholder:text-muted/80"
+                    placeholder={canChat ? "Ask about your PDFs" : "Add a PDF first"}
+                    value={input}
+                    disabled={!canChat}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        sendMessage();
+                      }
+                    }}
+                  />
+                  {!loading && lastMessage?.failed && lastQueryRef.current && (
+                    <button
+                      type="button"
+                      onClick={() => sendMessage(lastQueryRef.current!)}
+                      className="rounded-xl border border-line px-3 py-2 text-sm text-ink hover:border-brand hover:text-brand"
+                    >
+                      Retry
+                    </button>
+                  )}
+                  {loading ? (
+                    <button
+                      type="button"
+                      onClick={stopStreaming}
+                      aria-label="Stop"
+                      title="Stop"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-ink text-white transition-colors hover:bg-black"
+                    >
+                      <span className="h-3 w-3 rounded-sm bg-white" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => sendMessage()}
+                      disabled={!canChat || !input.trim()}
+                      aria-label="Send"
+                      title="Send"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+                <p className="mt-2 text-center text-xs text-muted">
+                  AI can make mistakes. Check the cited sources.
+                </p>
+              </div>
+            </div>
+          </>
+        )}
       </main>
     </div>
   );

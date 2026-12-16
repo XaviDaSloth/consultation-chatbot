@@ -27,6 +27,7 @@ export default function Sidebar({
   const [sessions, setSessions] = useState<Session[]>([]);
 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -39,8 +40,12 @@ export default function Sidebar({
       setSessions((prev) => (offset === 0 ? data : [...prev, ...data]));
       setHasMore(data.length === PAGE_SIZE);
       setStatus("ready");
-    } catch {
-      if (offset === 0) setStatus("error");
+      setLoadError(null);
+    } catch (err) {
+      if (offset === 0) {
+        setLoadError(err instanceof Error && err.message !== "failed" ? err.message : null);
+        setStatus("error");
+      }
     }
   }
 
@@ -81,13 +86,18 @@ export default function Sidebar({
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-30 flex w-72 max-w-[85vw] flex-col border-r border-gray-800 bg-gray-950 transition-transform md:static md:max-w-none md:shrink-0 md:translate-x-0 ${
+      className={`fixed inset-y-0 left-0 z-30 flex w-72 max-w-[85vw] flex-col border-r border-line bg-sidebar transition-transform md:static md:max-w-none md:shrink-0 md:translate-x-0 ${
         open ? "translate-x-0" : "-translate-x-full"
       }`}
     >
-      <div className="border-b border-gray-800 px-4 py-4">
-        <h1 className="text-base font-semibold text-gray-100">PDF Chat</h1>
-        <p className="mt-1 text-xs text-gray-400">Research workspace</p>
+      <div className="flex items-center gap-2.5 px-4 pb-2 pt-5">
+        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand text-white">
+          <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round">
+            <path d="M4 1.75h5.5L12.5 4.75v9.5h-8.5z" />
+            <path d="M6 8.5h4M6 11h3" />
+          </svg>
+        </span>
+        <h1 className="font-serif text-lg font-semibold text-ink">PDF Chat</h1>
       </div>
 
       <div className="p-3">
@@ -97,30 +107,34 @@ export default function Sidebar({
             onNewChat();
             onClose?.();
           }}
-          className="w-full rounded-md bg-teal-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-teal-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink shadow-sm transition-colors hover:border-brand hover:text-brand"
         >
-          New Chat
+          <span aria-hidden="true">+</span> New chat
         </button>
       </div>
 
       <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-3">
         {status === "loading" && sessions.length === 0 && (
-          <p className="px-3 py-2 text-xs text-gray-400">Loading chats…</p>
+          <p className="px-3 py-2 text-xs text-muted">Loading chats…</p>
         )}
         {status === "error" && sessions.length === 0 && (
-          <div className="px-3 py-2 text-xs text-gray-400">
+          <div className="px-3 py-2 text-xs text-muted">
             <p>Couldn&apos;t load your chats.</p>
+            {loadError && <p className="mt-1">{loadError}</p>}
             <button
               type="button"
-              onClick={() => load(0)}
-              className="mt-1 text-teal-300 underline"
+              onClick={() => {
+                setStatus("loading");
+                load(0);
+              }}
+              className="mt-2 rounded-md border border-line bg-surface px-2.5 py-1 text-brand hover:border-brand"
             >
               Try again
             </button>
           </div>
         )}
         {status === "ready" && sessions.length === 0 && (
-          <p className="px-3 py-2 text-xs text-gray-400">
+          <p className="px-3 py-2 text-xs text-muted">
             No chats yet. Upload a PDF to start one.
           </p>
         )}
@@ -132,8 +146,8 @@ export default function Sidebar({
               key={session.id}
               className={`group flex items-center rounded-md transition-colors ${
                 isActive
-                  ? "bg-gray-800 text-gray-100"
-                  : "text-gray-400 hover:bg-gray-900 hover:text-gray-200"
+                  ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                  : "text-muted hover:bg-black/5 hover:text-ink"
               }`}
             >
               <button
@@ -142,10 +156,10 @@ export default function Sidebar({
                   onSelectSession(session.id);
                   onClose?.();
                 }}
-                className="min-w-0 flex-1 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-teal-400"
+                className="min-w-0 flex-1 rounded-lg px-3 py-2 text-left"
               >
                 <p className="truncate text-sm">{session.preview || "New chat"}</p>
-                <p className="mt-1 text-xs text-gray-400">
+                <p className="mt-1 text-xs text-muted">
                   {new Date(session.created_at).toLocaleDateString()}
                 </p>
               </button>
@@ -155,7 +169,7 @@ export default function Sidebar({
                   onClick={() => renameSession(session)}
                   aria-label="Rename chat"
                   title="Rename"
-                  className="rounded p-1.5 text-gray-400 hover:bg-gray-700 hover:text-gray-100 focus-visible:outline-2 focus-visible:outline-teal-400"
+                  className="rounded p-1.5 text-muted hover:bg-black/5 hover:text-ink"
                 >
                   <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M11 2.5l2.5 2.5L5.5 13H3v-2.5z" />
@@ -166,7 +180,7 @@ export default function Sidebar({
                   onClick={() => deleteSession(session)}
                   aria-label="Delete chat"
                   title="Delete"
-                  className="rounded p-1.5 text-gray-400 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-teal-400"
+                  className="rounded p-1.5 text-muted hover:bg-red-500/10 hover:text-danger"
                 >
                   <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5" />
@@ -177,7 +191,7 @@ export default function Sidebar({
           );
         })}
         {actionError && (
-          <p className="px-3 py-2 text-xs text-red-300" role="alert">
+          <p className="px-3 py-2 text-xs text-danger" role="alert">
             {actionError}
           </p>
         )}
@@ -193,7 +207,7 @@ export default function Sidebar({
                 setLoadingMore(false);
               }
             }}
-            className="w-full rounded-md px-3 py-2 text-xs text-gray-400 hover:bg-gray-900 hover:text-gray-300"
+            className="w-full rounded-md px-3 py-2 text-xs text-muted hover:bg-black/5 hover:text-ink"
           >
             {loadingMore ? "Loading..." : "Load more"}
           </button>

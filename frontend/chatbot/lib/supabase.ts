@@ -30,6 +30,11 @@ async function loadToken(): Promise<string> {
 
   const { data: created, error } = await supabase.auth.signInAnonymously();
   if (error || !created.session) {
+    if (error?.code === "anonymous_provider_disabled") {
+      throw new Error(
+        "Sign-in is turned off for this app. Enable anonymous sign-ins in Supabase (Authentication, Sign In / Providers).",
+      );
+    }
     throw new Error("Could not start a session. Please refresh and try again.");
   }
   return created.session.access_token;

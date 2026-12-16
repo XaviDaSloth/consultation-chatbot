@@ -5,6 +5,8 @@ import { apiFetch, errorMessage } from "@/lib/api";
 import { UploadedFile } from "@/types";
 
 interface Props {
+  /** "hero" is the large first-run drop zone; "compact" is a small add button. */
+  variant?: "hero" | "compact";
   onFileReady: (file: UploadedFile) => void;
   onBeforeUpload: () => Promise<string>;
 }
@@ -52,7 +54,11 @@ const STATE_LABEL: Record<QueueItem["state"], string> = {
   error: "Failed",
 };
 
-export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
+export default function FileUploader({
+  onFileReady,
+  onBeforeUpload,
+  variant = "hero",
+}: Props) {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -151,8 +157,10 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
   }
 
 
+  const hero = variant === "hero";
+
   return (
-    <div className="space-y-2">
+    <div className={hero ? "w-full space-y-2" : "space-y-2"}>
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -164,11 +172,13 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
           setDragging(false);
           addFiles(e.dataTransfer.files);
         }}
-        className={`flex min-h-16 flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 transition-colors ${
-          dragging
-            ? "border-teal-400 bg-teal-400/10"
-            : "border-gray-800 bg-gray-900/70"
-        }`}
+        className={
+          hero
+            ? `flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+                dragging ? "border-brand bg-brand-soft" : "border-line bg-surface"
+              }`
+            : `inline-flex rounded-lg ${dragging ? "ring-2 ring-brand" : ""}`
+        }
       >
         <input
           ref={inputRef}
@@ -184,38 +194,44 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
           }}
         />
 
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-gray-100">Drop PDF files here</p>
-          <p className="mt-0.5 text-xs text-gray-400">
-            Up to {MAX_UPLOAD_MB} MB each. You can add several at once.
-          </p>
-        </div>
+        {hero && (
+          <div>
+            <p className="font-medium text-ink">Drop PDFs here</p>
+            <p className="mt-1 text-sm text-muted">
+              Up to {MAX_UPLOAD_MB} MB each. You can add several at once.
+            </p>
+          </div>
+        )}
 
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="shrink-0 rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:border-teal-500 hover:text-teal-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-400"
+          className={
+            hero
+              ? "rounded-lg bg-brand px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
+              : "flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink shadow-sm transition-colors hover:border-brand hover:text-brand"
+          }
         >
-          Browse files
+          {hero ? "Choose PDFs" : <><span aria-hidden="true">+</span> Add PDF</>}
         </button>
       </div>
 
       {queue.length > 0 && (
-        <ul className="space-y-1" aria-live="polite">
+        <ul className={`space-y-1 ${hero ? "text-left" : "min-w-60"}`} aria-live="polite">
           {queue.map((it) => (
             <li
               key={it.id}
-              className="flex items-center justify-between gap-3 rounded-md bg-gray-900 px-3 py-1.5 text-xs"
+              className="flex items-center justify-between gap-3 rounded-md border border-line bg-surface px-3 py-1.5 text-xs"
             >
-              <span className="truncate text-gray-200">{it.name}</span>
+              <span className="truncate text-ink">{it.name}</span>
               <span
                 className={`flex shrink-0 items-center gap-2 ${
-                  it.state === "error" ? "text-red-300" : "text-gray-400"
+                  it.state === "error" ? "text-danger" : "text-muted"
                 }`}
               >
                 {it.state === "error" ? it.error : STATE_LABEL[it.state]}
                 {(it.state === "uploading" || it.state === "indexing") && (
-                  <span className="block h-3 w-3 rounded-full border-2 border-teal-400 border-t-transparent animate-spin" />
+                  <span className="block h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent" />
                 )}
                 {it.state === "error" && (
                   <button
@@ -232,7 +248,7 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
         </ul>
       )}
 
-      {notice && <p className="text-sm text-red-300">{notice}</p>}
+      {notice && <p className="text-sm text-danger">{notice}</p>}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { Message } from "@/types";
 import CitationCard from "./CitationCard";
 
 const MARKDOWN_CLASSES =
-  "space-y-2 [&_a]:text-teal-300 [&_a]:underline [&_code]:rounded [&_code]:bg-gray-800 [&_code]:px-1 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-gray-800 [&_pre]:p-2";
+  "space-y-3 [&_a]:text-brand [&_a]:underline [&_code]:rounded [&_code]:bg-sidebar [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-6 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-sidebar [&_pre]:p-3 [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_blockquote]:text-muted";
 
 export default function ChatWindow({ messages }: { messages: Message[] }) {
   const last = messages[messages.length - 1];
@@ -18,31 +18,24 @@ export default function ChatWindow({ messages }: { messages: Message[] }) {
       : "";
 
   return (
-    <div className="flex flex-col gap-5 px-4 py-5 sm:px-6">
+    <div className="mx-auto flex w-full max-w-180 flex-col gap-7 px-4 py-8 sm:px-6">
       {/* Announces a finished answer once, instead of every streamed token. */}
       <p className="sr-only" role="status" aria-live="polite">
         {liveText}
       </p>
-      {messages.map((msg, i) => (
-        <div
-          key={i}
-          className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-        >
-          <div
-            className={`max-w-[min(760px,92%)] rounded-lg px-4 py-3 text-sm leading-6 shadow-sm sm:max-w-[min(760px,82%)] ${
-              msg.role === "user"
-                ? "bg-teal-600 text-white"
-                : "border border-gray-800 bg-gray-900 text-gray-100"
-            }`}
-          >
-            {msg.role === "user" ? (
-              <p className="whitespace-pre-wrap">{msg.content as string}</p>
-            ) : (
-              <AIMessage message={msg} />
-            )}
+      {messages.map((msg, i) =>
+        msg.role === "user" ? (
+          <div key={i} className="flex justify-end">
+            <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand px-4 py-2.5 text-[15px] leading-6 text-white">
+              {msg.content as string}
+            </p>
           </div>
-        </div>
-      ))}
+        ) : (
+          <div key={i} className="font-serif text-[17px] leading-7 text-ink">
+            <AIMessage message={msg} />
+          </div>
+        ),
+      )}
     </div>
   );
 }
@@ -62,7 +55,7 @@ function CopyButton({ text }: { text: string }) {
           // Clipboard blocked; nothing useful to do.
         }
       }}
-      className="rounded px-1.5 py-0.5 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-200 focus-visible:outline-2 focus-visible:outline-teal-400"
+      className="rounded px-1.5 py-0.5 font-sans text-xs text-muted transition-colors hover:bg-sidebar hover:text-ink"
     >
       {copied ? "Copied" : "Copy"}
     </button>
@@ -80,16 +73,16 @@ function AIMessage({ message }: { message: Message }) {
             <ReactMarkdown>{content as string}</ReactMarkdown>
           </div>
         ) : (
-          <span className="text-gray-400">{message.status ?? "Thinking…"}</span>
+          <span className="font-sans text-sm text-muted">{message.status ?? "Thinking…"}</span>
         )}
-        <span className="ml-1 inline-block h-4 w-1.5 translate-y-0.5 rounded-full bg-teal-300 animate-pulse" />
+        <span className="ml-1 inline-block h-4 w-0.5 translate-y-0.5 bg-brand animate-pulse" />
       </div>
     );
   }
 
   if (typeof content === "string") {
     return (
-      <p className={message.failed ? "text-red-300" : "whitespace-pre-wrap"}>
+      <p className={message.failed ? "font-sans text-[15px] text-danger" : "whitespace-pre-wrap"}>
         {content}
       </p>
     );
@@ -103,12 +96,12 @@ function AIMessage({ message }: { message: Message }) {
           <ReactMarkdown>{answer}</ReactMarkdown>
         </div>
         <CitationCard evidence={content.supporting_and_evidence ?? []} />
-        <div className="-mb-1 flex justify-end">
+        <div className="mt-1 flex justify-start">
           <CopyButton text={answer} />
         </div>
       </div>
     );
   }
 
-  return <p className="italic text-gray-400">Unable to display message.</p>;
+  return <p className="italic text-muted">Unable to display message.</p>;
 }

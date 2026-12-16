@@ -29,43 +29,43 @@ export default function CitationCard({
   if (!evidence.length) return null;
 
   return (
-    <details className="group border-t border-gray-800 pt-3">
-      <summary className="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-gray-400 hover:text-gray-200 focus-visible:outline-2 focus-visible:outline-teal-400">
-        Sources ({evidence.length})
+    <details className="group mt-5 border-t border-line pt-3 font-sans">
+      <summary className="flex cursor-pointer select-none items-center gap-1.5 text-sm font-medium text-muted hover:text-ink">
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 transition-transform group-open:rotate-90" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6 3.5l4.5 4.5L6 12.5" />
+        </svg>
+        {evidence.length} {evidence.length === 1 ? "source" : "sources"}
       </summary>
-      <ol className="mt-2 space-y-2">
+      <ol className="mt-3 space-y-3">
         {evidence.map((item, i) => (
-          <li
-            key={i}
-            className="rounded-md border border-gray-800 bg-gray-950/60 px-3 py-2 text-xs text-gray-300"
-          >
-            <p className="leading-5 text-gray-200">
-              <span className="mr-1.5 text-gray-400">[{i + 1}]</span>
-              &quot;{item.extracted_specific_citation}&quot;
+          <li key={i} className="border-l-2 border-mark pl-3">
+            <p className="font-serif text-[15px] leading-6 text-ink">
+              <mark className="box-decoration-clone bg-mark/60 px-0.5 text-ink">
+                {item.extracted_specific_citation}
+              </mark>
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400">
-              {item.doc_name && (
-                <span className="max-w-full truncate rounded bg-gray-800 px-2 py-0.5 text-gray-300">
-                  {item.doc_name}
-                </span>
-              )}
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+              <span className="font-medium text-ink">[{i + 1}]</span>
+              {item.doc_name && <span className="max-w-full truncate">{item.doc_name}</span>}
               {item.document_id ? (
                 <button
                   type="button"
                   onClick={async () => setFailed(!(await openSource(item)))}
-                  className="text-teal-300 underline hover:text-teal-200 focus-visible:outline-2 focus-visible:outline-teal-400"
+                  className="font-medium text-brand underline underline-offset-2 hover:text-brand-hover"
                 >
                   Open page {item.page_no}
                 </button>
               ) : (
-                <span>Page {item.page_no}</span>
+                <span>page {item.page_no}</span>
               )}
-            </div>
+            </p>
           </li>
         ))}
       </ol>
       {failed && (
-        <p className="mt-2 text-xs text-red-300">Couldn&apos;t open that file. Please try again.</p>
+        <p className="mt-2 text-xs text-danger" role="alert">
+          Couldn&apos;t open that file. Try again.
+        </p>
       )}
     </details>
   );
