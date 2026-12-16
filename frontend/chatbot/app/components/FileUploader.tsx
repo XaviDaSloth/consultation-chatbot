@@ -9,6 +9,33 @@ interface Props {
   onBeforeUpload: () => Promise<string>;
 }
 
+const POLL_INTERVAL_MS = 1500;
+const POLL_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** Indexing runs in the background; wait for it to finish (or fail). */
+async function waitUntilReady(fileId: string) {
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
+
+  while (Date.now() < deadline) {
+    const res = await apiFetch(`/documents/${encodeURIComponent(fileId)}`);
+    if (!res.ok) {
+      throw new Error(
+        await errorMessage(res, `Processing failed with status ${res.status}`),
+      );
+    }
+
+    const doc = (await res.json()) as { status: string; status_detail?: string };
+    if (doc.status === "ready") return;
+    if (doc.status === "failed") {
+      throw new Error(doc.status_detail || "Processing failed. Please try again.");
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+
+  throw new Error("Processing is taking longer than expected. Please try again.");
+}
+
 export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
   const [status, setStatus] = useState<"idle" | "uploading" | "processing">(
     "idle",
@@ -69,6 +96,8 @@ export default function FileUploader({ onFileReady, onBeforeUpload }: Props) {
           ),
         );
       }
+
+      await waitUntilReady(file_id);
 
       setStatus("idle");
       onFileReady({ file_id, file_name: file.name });

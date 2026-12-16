@@ -195,7 +195,8 @@ All migrations are in the `supabase/migrations/` folder. Run them **in order** i
 1. Go to your Supabase project → **SQL Editor**
 2. Run each file in `supabase/migrations/` in filename order (start with `20260317152410_initial_schema.sql`)
 3. Then run `20261216000000_security_hardening.sql` (ownership column, RLS, fixed-size embedding column, private bucket)
-4. Go to **Authentication → Sign In / Providers** and enable **Allow anonymous sign-ins**. Each browser gets its own anonymous account, so no login screen is needed, and enabling CAPTCHA protection there is recommended
+4. Then run `20261217000000_ingestion_and_memory.sql` (document status, per-document overview, conversation summary marker)
+5. Go to **Authentication → Sign In / Providers** and enable **Allow anonymous sign-ins**. Each browser gets its own anonymous account, so no login screen is needed, and enabling CAPTCHA protection there is recommended
 
 Or run them all at once if you have the Supabase CLI:
 
@@ -260,6 +261,10 @@ supabase db push
 | `MAX_UPLOAD_MB`        | Optional. Max PDF size, default `10`     |
 | `MAX_PDF_PAGES`        | Optional. Max PDF pages, default `100`   |
 | `TRUST_PROXY_HEADERS`  | Optional. Set `true` only behind a proxy that sets `X-Forwarded-For`, so rate limits use the real client IP |
+| `CHAT_MODEL`           | Optional. OpenAI chat model, default `gpt-4o-mini` |
+| `EMBEDDING_MODEL`      | Optional. Must produce 1536 dimensions (the DB column size), default `text-embedding-3-small` |
+| `SEARCH_MATCH_COUNT`   | Optional. Chunks retrieved per search, default `8` (max 30) |
+| `HISTORY_TOKEN_LIMIT`  | Optional. Older chat turns are folded into a summary above this many tokens, default `6000` |
 
 ### Frontend (`frontend/chatbot/.env.local`)
 

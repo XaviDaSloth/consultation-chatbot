@@ -19,11 +19,16 @@ def pdf_bytes(pages=1):
 
 @pytest.fixture(autouse=True)
 def stub_ai(monkeypatch):
-    monkeypatch.setattr(
-        main,
-        "ask_ai",
-        lambda **_kw: main.AIResponse(direct_answer="hello", supporting_and_evidence=[]),
-    )
+    def fake_agent(*_args, **_kwargs):
+        yield {"type": "status", "value": "Searching your documents…"}
+        yield {"type": "token", "value": "hel"}
+        yield {"type": "token", "value": "lo"}
+        yield {
+            "type": "final",
+            "response": main.AIResponse(direct_answer="hello", supporting_and_evidence=[]),
+        }
+
+    monkeypatch.setattr(main, "run_agent", fake_agent)
 
 
 # ── authentication ─────────────────────────────────────────────────────────
@@ -143,8 +148,9 @@ def test_owner_can_stream_and_messages_persist(client, alice, db, make_session):
         json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")
     ]
     assert events[0] == {"type": "session", "session_id": s["session_id"]}
-    assert events[-1] == {"type": "done"}
-    assert len(db.tables["messages"]) == 2
+    assert [e["type"] for e in events] == ["session", "status", "token", "token", "structured", "done"]
+    assert events[4]["data"]["direct_answer"] == "hello"
+    assert [m["message_source"] for m in db.tables["messages"]] == ["user", "ai"]
 
 
 def test_new_session_is_owned_by_creator(client, alice, db):
@@ -159,12 +165,61 @@ def test_cannot_process_other_users_file(client, bob, make_session):
     assert r.status_code == 404
 
 
-def test_process_file_is_idempotent(client, alice, db, make_session):
+def test_process_file_on_ready_document_does_nothing(client, alice, make_session, monkeypatch):
     s = make_session("token-alice")
-    db.table("chunks_and_embeddings").insert({"document_id": s["file_id"]}).execute()
+    monkeypatch.setattr(main, "ingest_pool", None)  # would crash if a job were submitted
     r = client.post(f"/process_file?file_id={s['file_id']}", headers=alice)
-    assert r.status_code == 200
-    assert "already" in json.dumps(r.json())
+    assert r.status_code == 200 and r.json()["status"] == "ready"
+
+
+def test_chat_rejects_documents_that_are_not_ready(client, alice, db, make_session):
+    s = make_session("token-alice")
+    db.tables["documents"][0]["status"] = "processing"
+    r = client.post(
+        "/conversation/stream",
+        headers=alice,
+        json={"file_ids": [s["file_id"]], "user_query": "hi", "session_id": s["session_id"]},
+    )
+    assert r.status_code == 409
+
+
+def test_document_status_endpoint_is_owner_only(client, alice, bob, make_session):
+    s = make_session("token-alice")
+    assert client.get(f"/documents/{s['file_id']}", headers=bob).status_code == 404
+    body = client.get(f"/documents/{s['file_id']}", headers=alice).json()
+    assert body["status"] == "ready" and body["id"] == s["file_id"]
+
+
+def test_chat_job_saves_answer_even_if_nobody_is_listening(db, make_session):
+    s = make_session("token-alice")
+    ctx = {
+        "session_id": s["session_id"],
+        "query": "hi",
+        "file_ids": [],
+        "history": [],
+        "summary": None,
+        "overviews": [],
+    }
+    events = []
+    main.run_chat_job(ctx, events.append)  # a disconnected client simply never reads these
+    assert [m["message_source"] for m in db.tables["messages"]] == ["ai"]
+    assert events[-2:] == [{"type": "done"}, None]
+
+
+def test_chat_job_reports_errors(monkeypatch, db, make_session):
+    s = make_session("token-alice")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("openai down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(main, "run_agent", boom)
+    ctx = {"session_id": s["session_id"], "query": "hi", "file_ids": [], "history": [], "summary": None, "overviews": []}
+    events = []
+    main.run_chat_job(ctx, events.append)
+    assert events[0]["type"] == "error" and "openai down" not in events[0]["message"]
+    assert events[-1] is None
+    assert "messages" not in db.tables or not db.tables["messages"]
 
 
 # ── uploads ────────────────────────────────────────────────────────────────

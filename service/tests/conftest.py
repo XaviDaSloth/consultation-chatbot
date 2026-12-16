@@ -1,6 +1,7 @@
 """Test setup: fake Supabase + env, so importing main.py needs no network."""
 
 import copy
+import json
 import os
 import sys
 import uuid
@@ -28,20 +29,31 @@ class _Result:
 
 
 class _Query:
+    DEFAULTS = {"documents": {"status": "uploaded"}}
+
     def __init__(self, db, name):
+        self.name = name
         self.rows = db.tables.setdefault(name, [])
         self.op = "select"
         self.filters = []
         self.order_by = None
         self.max_rows = None
-        self.new_row = None
+        self.payload = None
 
     def select(self, *_):
         self.op = "select"
         return self
 
     def insert(self, row):
-        self.op, self.new_row = "insert", row
+        self.op, self.payload = "insert", row
+        return self
+
+    def update(self, values):
+        self.op, self.payload = "update", values
+        return self
+
+    def delete(self):
+        self.op = "delete"
         return self
 
     def eq(self, col, val):
@@ -52,6 +64,14 @@ class _Query:
         self.filters.append(lambda r: r.get(col) in vals)
         return self
 
+    def gt(self, col, val):
+        self.filters.append(lambda r: r.get(col) is not None and r[col] > val)
+        return self
+
+    def lt(self, col, val):
+        self.filters.append(lambda r: r.get(col) is not None and r[col] < val)
+        return self
+
     def order(self, col, desc=False):
         self.order_by = (col, desc)
         return self
@@ -60,16 +80,33 @@ class _Query:
         self.max_rows = n
         return self
 
+    def _matching(self):
+        return [r for r in self.rows if all(f(r) for f in self.filters)]
+
     def execute(self):
         if self.op == "insert":
-            row = {
-                "id": str(uuid.uuid4()),
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                **self.new_row,
-            }
-            self.rows.append(row)
-            return _Result([copy.deepcopy(row)])
-        out = [r for r in self.rows if all(f(r) for f in self.filters)]
+            batch = self.payload if isinstance(self.payload, list) else [self.payload]
+            created = []
+            for item in batch:
+                row = {
+                    "id": str(uuid.uuid4()),
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    **self.DEFAULTS.get(self.name, {}),
+                    **item,
+                }
+                self.rows.append(row)
+                created.append(copy.deepcopy(row))
+            return _Result(created)
+        if self.op == "update":
+            hit = self._matching()
+            for row in hit:
+                row.update(self.payload)
+            return _Result(copy.deepcopy(hit))
+        if self.op == "delete":
+            hit = self._matching()
+            self.rows[:] = [r for r in self.rows if r not in hit]
+            return _Result(copy.deepcopy(hit))
+        out = self._matching()
         if self.order_by:
             col, desc = self.order_by
             out.sort(key=lambda r: r.get(col) or "", reverse=desc)
@@ -89,11 +126,17 @@ class _Bucket:
     def download(self, path):
         return self.db.files[path][0]
 
+    def remove(self, paths):
+        for p in paths:
+            self.db.files.pop(p, None)
+
 
 class FakeSupabase:
     def __init__(self):
         self.tables = {}
         self.files = {}
+        self.rpc_data = []
+        self.rpc_calls = []
         self.storage = SimpleNamespace(from_=lambda _bucket: _Bucket(self))
 
         def get_user(token):
@@ -105,8 +148,86 @@ class FakeSupabase:
     def table(self, name):
         return _Query(self, name)
 
+    def rpc(self, name, params):
+        self.rpc_calls.append((name, params))
+        return SimpleNamespace(execute=lambda: _Result(copy.deepcopy(self.rpc_data)))
+
 
 FAKE = FakeSupabase()
+
+
+class FakeOpenAI:
+    """Scripted stand-in for the OpenAI client."""
+
+    def __init__(self):
+        self.reset()
+        self.embeddings = SimpleNamespace(create=self._embed)
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._chat))
+
+    def reset(self):
+        self.script = []
+        self.chat_calls = []
+        self.embedding_calls = []
+
+    def _embed(self, model, input):
+        texts = [input] if isinstance(input, str) else list(input)
+        self.embedding_calls.append(texts)
+        return SimpleNamespace(
+            data=[
+                SimpleNamespace(index=i, embedding=[float(i), 0.0, 1.0])
+                for i in range(len(texts))
+            ]
+        )
+
+    def _chat(self, **kwargs):
+        self.chat_calls.append(copy.deepcopy({k: v for k, v in kwargs.items()}))
+        if not self.script:
+            raise AssertionError("FakeOpenAI: unexpected chat call")
+        return self.script.pop(0)
+
+
+def ai_message(content=None, tool_calls=None):
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=tool_calls))]
+    )
+
+
+def tool_call(call_id, query=None, name="search_documents", arguments=None):
+    args = arguments if arguments is not None else json.dumps({"search_query": query})
+    return SimpleNamespace(id=call_id, function=SimpleNamespace(name=name, arguments=args))
+
+
+def stream_of(pieces, refusal=None):
+    def chunk(content=None, refusal_text=None):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content=content, refusal=refusal_text))]
+        )
+
+    items = [chunk(p) for p in pieces]
+    if refusal:
+        items.append(chunk(None, refusal))
+    return iter(items)
+
+
+def answer_stream(direct_answer, citations=(), size=5):
+    """A streamed structured answer, split into small pieces like the real API."""
+    raw = json.dumps(
+        {
+            "direct_answer": direct_answer,
+            "citations": [{"chunk_id": c, "quote": q} for c, q in citations],
+        }
+    )
+    return stream_of([raw[i : i + size] for i in range(0, len(raw), size)])
+
+
+class SyncPool:
+    """Runs submitted jobs immediately, for deterministic tests."""
+
+    def submit(self, fn, *args, **kwargs):
+        fn(*args, **kwargs)
+
+
+FAKE_AI = FakeOpenAI()
 
 import supabase as _supabase_pkg  # noqa: E402
 
@@ -116,16 +237,21 @@ import tiktoken  # noqa: E402
 
 # Avoid downloading the BPE file at import time.
 tiktoken.get_encoding = lambda _name: SimpleNamespace(
-    encode=lambda text: text.split()
+    encode=lambda text, *a, **k: text.split()
 )
 
 import main  # noqa: E402
+
+main.client = FAKE_AI
 
 
 @pytest.fixture(autouse=True)
 def fresh_state():
     FAKE.tables.clear()
     FAKE.files.clear()
+    FAKE.rpc_data = []
+    FAKE.rpc_calls = []
+    FAKE_AI.reset()
     main.rate_limiter = main.RateLimiter()
     main._auth_cache = main.TTLCache(ttl_seconds=60)
     yield
@@ -170,6 +296,7 @@ def make_session(db):
                         "folder_id": folder["id"],
                         "doc_name": "a.pdf",
                         "file_path": f"{uid}/{sess['id']}/a.pdf",
+                        "status": "ready",
                     }
                 )
                 .execute()
@@ -179,3 +306,8 @@ def make_session(db):
         return out
 
     return _make
+
+
+@pytest.fixture
+def ai():
+    return FAKE_AI

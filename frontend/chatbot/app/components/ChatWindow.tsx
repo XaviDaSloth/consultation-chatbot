@@ -34,7 +34,9 @@ function AIMessage({ message }: { message: Message }) {
   if (message.isStreaming) {
     return (
       <p className="whitespace-pre-wrap">
-        {content as string}
+        {(content as string) || (
+          <span className="text-gray-400">{message.status ?? "Thinking…"}</span>
+        )}
         <span className="ml-1 inline-block h-4 w-1.5 translate-y-0.5 rounded-full bg-teal-300 animate-pulse" />
       </p>
     );

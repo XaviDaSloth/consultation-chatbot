@@ -13,6 +13,7 @@ export interface Message {
   role: "user" | "ai";
   content: string | AIResponse;
   isStreaming?: boolean;
+  status?: string;
 }
 
 export interface Session {

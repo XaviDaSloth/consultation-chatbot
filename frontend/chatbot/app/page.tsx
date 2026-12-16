@@ -14,6 +14,8 @@ type StreamEvent =
   | { type: "session"; session_id: string }
   | { type: "token"; value: string }
   | { type: "structured"; data: Message["content"] }
+  | { type: "status"; value: string }
+  | { type: "error"; message: string }
   | { type: "done" };
 
 export default function Home() {
@@ -185,6 +187,21 @@ export default function Home() {
               { ...last, content: (last.content as string) + json.value },
             ];
           });
+        }
+
+        if (json.type === "status") {
+          setMessages((prev) => [
+            ...prev.slice(0, -1),
+            { ...prev[prev.length - 1], status: json.value },
+          ]);
+        }
+
+        if (json.type === "error") {
+          setMessages((prev) => [
+            ...prev.slice(0, -1),
+            { role: "ai", content: json.message, isStreaming: false },
+          ]);
+          setLoading(false);
         }
 
         if (json.type === "structured") {
