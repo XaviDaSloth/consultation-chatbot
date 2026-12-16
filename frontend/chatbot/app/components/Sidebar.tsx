@@ -4,44 +4,38 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Session } from "@/types";
 
+const PAGE_SIZE = 30;
+
 interface Props {
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
+  /** Changes when a reply finishes, so the list picks up new previews. */
+  refreshToken?: unknown;
 }
 
 export default function Sidebar({
   activeSessionId,
   onSelectSession,
   onNewChat,
+  refreshToken,
 }: Props) {
   const [sessions, setSessions] = useState<Session[]>([]);
 
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  async function load(offset: number) {
+    const res = await apiFetch(`/sessions?limit=${PAGE_SIZE}&offset=${offset}`);
+    if (!res.ok) return;
+    const data = (await res.json()) as Session[];
+    setSessions((prev) => (offset === 0 ? data : [...prev, ...data]));
+    setHasMore(data.length === PAGE_SIZE);
+  }
+
   useEffect(() => {
-    async function fetchSessions() {
-      const res = await apiFetch("/sessions");
-      if (!res.ok) return;
-      const data = (await res.json()) as Session[];
-
-      const withPreviews = await Promise.all(
-        data.map(async (session) => {
-          const msgRes = await apiFetch(`/sessions/${session.id}/messages`);
-          if (!msgRes.ok) return { ...session, firstMessage: "New session" };
-          const msgs = (await msgRes.json()) as { content?: string }[];
-          const first = msgs[msgs.length - 1];
-
-          return {
-            ...session,
-            firstMessage: first?.content?.slice(0, 48) || "New session",
-          };
-        }),
-      );
-
-      setSessions(withPreviews);
-    }
-
-    fetchSessions();
-  }, [activeSessionId]);
+    load(0);
+  }, [activeSessionId, refreshToken]);
 
   return (
     <aside className="flex h-full w-68 shrink-0 flex-col border-r border-gray-800 bg-gray-950">
@@ -75,13 +69,30 @@ export default function Sidebar({
                   : "text-gray-400 hover:bg-gray-900 hover:text-gray-200"
               }`}
             >
-              <p className="truncate text-sm">{session.firstMessage}</p>
+              <p className="truncate text-sm">{session.preview || "New chat"}</p>
               <p className="mt-1 text-xs text-gray-600">
                 {new Date(session.created_at).toLocaleDateString()}
               </p>
             </button>
           );
         })}
+        {hasMore && (
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={async () => {
+              setLoadingMore(true);
+              try {
+                await load(sessions.length);
+              } finally {
+                setLoadingMore(false);
+              }
+            }}
+            className="w-full rounded-md px-3 py-2 text-xs text-gray-500 hover:bg-gray-900 hover:text-gray-300"
+          >
+            {loadingMore ? "Loading..." : "Load more"}
+          </button>
+        )}
       </div>
     </aside>
   );

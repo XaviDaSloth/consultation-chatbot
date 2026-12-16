@@ -14,7 +14,8 @@ export default function FileChip({
       <button
         type="button"
         onClick={() => onRemove(file.file_id)}
-        aria-label={`Remove ${file.file_name}`}
+        aria-label={`Exclude ${file.file_name} from this chat`}
+        title="Exclude from this chat"
         className="ml-1 rounded px-1 text-teal-300 transition-colors hover:bg-red-500/10 hover:text-red-300"
       >
         x

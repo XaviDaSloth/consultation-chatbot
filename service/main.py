@@ -536,15 +536,37 @@ def get_document_status(file_id: str, user_id: str = Depends(get_current_user)):
 
 
 @app.get("/sessions")
-def get_sessions(user_id: str = Depends(get_current_user)):
-    sessions = (
+def get_sessions(
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user_id: str = Depends(get_current_user),
+):
+    rows = (
         supabase.table("session")
         .select("*")
         .eq("user_id", user_id)
         .order("created_at", desc=True)
+        .limit(offset + limit)
         .execute()
+        .data
+    )[offset:]
+    if not rows:
+        return []
+
+    # One query for every preview instead of one request per session.
+    first_user_msgs = (
+        supabase.table("messages")
+        .select("session_id, content, created_at")
+        .in_("session_id", [r["id"] for r in rows])
+        .eq("message_source", "user")
+        .order("created_at")
+        .execute()
+        .data
     )
-    return sessions.data
+    previews: dict[str, str] = {}
+    for m in first_user_msgs:
+        previews.setdefault(m["session_id"], (m.get("content") or "")[:60])
+    return [{**r, "preview": previews.get(r["id"], "")} for r in rows]
 
 
 @app.get("/sessions/{session_id}/messages")

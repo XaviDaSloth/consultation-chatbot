@@ -14,12 +14,14 @@ export interface Message {
   content: string | AIResponse;
   isStreaming?: boolean;
   status?: string;
+  failed?: boolean;
+  stopped?: boolean;
 }
 
 export interface Session {
   id: string;
   created_at: string;
-  firstMessage?: string;
+  preview?: string;
 }
 
 export interface UploadedFile {

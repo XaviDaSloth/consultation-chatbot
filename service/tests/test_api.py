@@ -71,6 +71,24 @@ def test_sessions_list_only_returns_own(client, alice, bob, make_session):
     assert ids == [mine["session_id"]]
 
 
+def test_sessions_list_includes_preview_and_paginates(client, alice, db, make_session):
+    made = [make_session("token-alice", with_file=False) for _ in range(3)]
+    for i, m in enumerate(made):
+        db.table("messages").insert(
+            {"session_id": m["session_id"], "message_source": "user", "content": f"q{i}-first"}
+        ).execute()
+        db.table("messages").insert(
+            {"session_id": m["session_id"], "message_source": "user", "content": f"q{i}-second"}
+        ).execute()
+    rows = client.get("/sessions", headers=alice).json()
+    assert {r["id"]: r["preview"] for r in rows} == {
+        m["session_id"]: f"q{i}-first" for i, m in enumerate(made)
+    }
+    page = client.get("/sessions?limit=2&offset=2", headers=alice).json()
+    assert len(page) == 1
+    assert client.get("/sessions?limit=0", headers=alice).status_code == 422
+
+
 def test_cannot_read_other_users_session(client, bob, make_session):
     s = make_session("token-alice")
     sid = s["session_id"]
