@@ -201,6 +201,8 @@ def quote_in_chunk(quote: str, chunk_text: str) -> bool:
     Tolerates punctuation and whitespace differences, and quotes the model
     shortened with an ellipsis (each remaining piece must still appear).
     """
+    if not _loose(quote):
+        return False
     if _norm(quote) in _norm(chunk_text):
         return True
     haystack = _loose(chunk_text)
